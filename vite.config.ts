@@ -20,6 +20,7 @@ const config = defineConfig({
     __APP_VERSION__: JSON.stringify(version),
   },
   resolve: { tsconfigPaths: true },
+  optimizeDeps: { include: ['katex', 'beautiful-mermaid'] },
   environments: {
     client: {
       build: {

@@ -1,4 +1,9 @@
 import {
+  inlineNoteMarkdown,
+  blockNoteMarkdown,
+} from '#/components/nova/notes/note-markdown'
+import { createCalloutMarkdown } from '#/components/nova/callouts/callout-markdown'
+import {
   $createHorizontalRuleNode,
   $isHorizontalRuleNode,
   HorizontalRuleNode,
@@ -47,6 +52,9 @@ const pageContent: ElementTransformer = {
 }
 
 export const markdownTransformers: Transformer[] = [
+  inlineNoteMarkdown,
+  blockNoteMarkdown,
+  createCalloutMarkdown(() => markdownTransformers),
   createTableMarkdown(() => markdownTransformers),
   tableOfContentsMarkdown,
   createColumnLayoutMarkdown(() => markdownTransformers),

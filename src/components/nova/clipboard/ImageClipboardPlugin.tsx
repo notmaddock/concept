@@ -18,10 +18,13 @@ import {
   SKIP_DOM_SELECTION_TAG,
 } from 'lexical'
 import type { BaseSerializedNode } from '@lexical/clipboard'
-import type { ImageBookmark } from '../images/bookmark'
+import type { SelectionBookmark } from '../utils/bookmark'
 import { toast } from 'sonner'
 import { useDocumentMedia } from '../media/document-media-context'
-import { captureImageBookmark, restoreImageBookmark } from '../images/bookmark'
+import {
+  captureSelectionBookmark,
+  restoreSelectionBookmark,
+} from '../utils/bookmark'
 import { INSERT_IMAGE_FILES_COMMAND } from '../images/commands'
 import { prepareImage } from '../images/ingestion'
 import { updateDocumentEdit } from '../document-edit'
@@ -52,13 +55,16 @@ export function ImageClipboardPlugin() {
           ? error.message
           : 'Could not transfer clipboard content.',
       )
-    const updateAtBookmark = (bookmark: ImageBookmark, commit: () => void) => {
+    const updateAtBookmark = (
+      bookmark: SelectionBookmark,
+      commit: () => void,
+    ) => {
       let failure: unknown
       updateDocumentEdit(
         editor,
         () => {
           try {
-            restoreImageBookmark(bookmark)
+            restoreSelectionBookmark(bookmark)
             commit()
           } catch (error) {
             failure = error
@@ -107,7 +113,7 @@ export function ImageClipboardPlugin() {
         }
         return false
       }
-      const commitCut = (bookmark: ImageBookmark | null) => {
+      const commitCut = (bookmark: SelectionBookmark | null) => {
         if (
           !cut ||
           !bookmark ||
@@ -128,7 +134,7 @@ export function ImageClipboardPlugin() {
         typeof ClipboardItem === 'undefined' ||
         typeof clipboard?.write !== 'function'
       ) {
-        if (writeFallback()) commitCut(captureImageBookmark(editor))
+        if (writeFallback()) commitCut(captureSelectionBookmark(editor))
         report(
           new Error(
             'This browser cannot copy embedded images. Download a Concept document instead.',
@@ -140,7 +146,7 @@ export function ImageClipboardPlugin() {
       try {
         pin = documentAssets(media.doc)?.pin(captured.ids)
       } catch (error) {
-        if (writeFallback()) commitCut(captureImageBookmark(editor))
+        if (writeFallback()) commitCut(captureSelectionBookmark(editor))
         report(error)
         return true
       }
@@ -156,7 +162,7 @@ export function ImageClipboardPlugin() {
           assets,
         })
       }
-      const bookmark = captureImageBookmark(editor)
+      const bookmark = captureSelectionBookmark(editor)
       // Promise-backed items preserve the user activation while durable bytes load.
       const html = prepare().then(
         (value) => new Blob([value], { type: 'text/html' }),
@@ -230,7 +236,7 @@ export function ImageClipboardPlugin() {
             editor.dispatchCommand(INSERT_IMAGE_FILES_COMMAND, files)
             return true
           }
-          const bookmark = captureImageBookmark(editor)
+          const bookmark = captureSelectionBookmark(editor)
           if (!bookmark) return false
           const clipboardFiles = [...event.clipboardData.files]
           event.preventDefault()

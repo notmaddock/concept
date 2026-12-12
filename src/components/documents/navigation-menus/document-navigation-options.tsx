@@ -1,3 +1,15 @@
+import {
+  noteKinds,
+  noteOptions,
+  OPEN_NOTE_COMMAND,
+  STUDY_CARDS_COMMAND,
+} from '#/components/nova/notes/commands'
+import type { NoteKind } from '#/components/nova/notes/note'
+import { calloutTypes } from '#/components/nova/callouts/CalloutNode'
+import {
+  calloutIcons,
+  SET_CALLOUT_COMMAND,
+} from '#/components/nova/callouts/commands'
 import { INSERT_IMAGE_COMMAND } from '#/components/nova/images/commands'
 import { OPEN_LINK_DIALOG_COMMAND } from '#/components/nova/plugins/LinkPlugin/commands'
 import { insertCodeBlock } from '#/components/nova/plugins/CodePlugin/commands'
@@ -95,6 +107,9 @@ type NavigationContext = {
   onInsertLink?: () => void
   onInsertCodeBlock?: () => void
   onInsertPageBreak: () => void
+  onNote: (kind: NoteKind) => void
+  onStudy: () => void
+  onCallout: (kind: (typeof calloutTypes)[number]) => Promise<void>
   onInsertTable: () => void
   onInsertContents: () => void
   outlineOpen: boolean
@@ -104,6 +119,7 @@ type NavigationContext = {
   onWordCount: () => void
   onFind: () => void
   onCreate: () => Promise<void>
+  onCreateSample: () => Promise<void>
   creating: boolean
   theme: ReturnType<typeof useTheme>['theme']
   setTheme: ReturnType<typeof useTheme>['setTheme']
@@ -436,6 +452,21 @@ export const documentNavigation: MenuDefinition[] = [
         disabled: (context) => Boolean(context.readOnly),
       },
       {
+        id: 'callout',
+        label: 'Callout',
+        icon: calloutIcons.Note,
+        children: calloutTypes.map((kind) => ({
+          id: `callout-${kind.toLowerCase()}`,
+          label: `${kind} callout`,
+          menuLabel: kind,
+          icon: calloutIcons[kind],
+          keywords: ['callout', 'alert', kind],
+          focusAfterSelect: 'editor' as const,
+          onSelect: (context: NavigationContext) => context.onCallout(kind),
+          disabled: (context: NavigationContext) => Boolean(context.readOnly),
+        })),
+      },
+      {
         id: 'insert-code-block',
         label: 'Code block',
         shortcut: getEditorActionShortcut('insert-code-block'),
@@ -445,6 +476,13 @@ export const documentNavigation: MenuDefinition[] = [
         onSelect: (context) => context.onInsertCodeBlock?.(),
         disabled: (context) => Boolean(context.readOnly),
       },
+      ...noteKinds.map((kind) => ({
+        id: `insert-${kind}`,
+        ...noteOptions[kind],
+        focusAfterSelect: 'panel' as const,
+        onSelect: (context: NavigationContext) => context.onNote(kind),
+        disabled: (context: NavigationContext) => Boolean(context.readOnly),
+      })),
       {
         id: 'insert-page-break',
         label: 'Page break',
@@ -510,6 +548,14 @@ export const documentNavigation: MenuDefinition[] = [
     label: 'Tools',
     items: [
       {
+        id: 'study-cards',
+        label: 'Study cards',
+        icon: noteOptions.flashcard.icon,
+        keywords: ['review', 'quiz', 'deck', 'flashcards'],
+        focusAfterSelect: 'panel',
+        onSelect: (context) => context.onStudy(),
+      },
+      {
         id: 'word-count',
         label: 'Word count',
         shortcut: getEditorActionShortcut('word-count'),
@@ -523,6 +569,15 @@ export const documentNavigation: MenuDefinition[] = [
   {
     label: 'Help',
     items: [
+      {
+        id: 'create-sample',
+        label: 'Create sample document',
+        icon: FileTextIcon,
+        keywords: ['showcase', 'example', 'tour', 'notebook', 'signal'],
+        focusAfterSelect: 'action',
+        onSelect: (context) => context.onCreateSample(),
+        disabled: (context) => context.creating,
+      },
       {
         id: 'keyboard-shortcuts',
         label: 'Keyboard shortcuts',
@@ -637,6 +692,22 @@ export function useDocumentNavigationOptions(
     onInsertPageBreak: () => {
       workspace.editorRef.current?.dispatchCommand(INSERT_PAGE_BREAK, undefined)
     },
+    onNote: (kind) => {
+      workspace.editorRef.current?.dispatchCommand(OPEN_NOTE_COMMAND, { kind })
+    },
+    onStudy: () => {
+      workspace.editorRef.current?.dispatchCommand(
+        STUDY_CARDS_COMMAND,
+        undefined,
+      )
+    },
+    onCallout: async (kind) => {
+      const editor = workspace.editorRef.current
+      if (!editor) return
+      editor.dispatchCommand(SET_CALLOUT_COMMAND, kind)
+      await Promise.resolve()
+      if (workspace.editorRef.current === editor) workspace.focusEditor()
+    },
     onInsertTable: () => {
       workspace.editorRef.current?.dispatchCommand(
         OPEN_INSERT_TABLE_DIALOG_COMMAND,
@@ -662,6 +733,7 @@ export function useDocumentNavigationOptions(
       if (workspace.editorRef.current === editor) workspace.focusEditor()
     },
     onCreate: workspace.createDocument,
+    onCreateSample: workspace.createSampleDocument,
     documentTheme,
     setDocumentTheme: (id) =>
       selectDocumentTheme(workspace.editorRef.current, id, readOnly),
@@ -691,6 +763,7 @@ export function useDocumentNavigationOptions(
         (context.enabled === false &&
           ![
             'new-document',
+            'create-sample',
             'open',
             'open-drive',
             'whats-new',

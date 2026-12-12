@@ -9,6 +9,7 @@ Concept is pre-alpha: the document format may change before 1.0, so export copie
 ## Contents
 
 - [What you can do](#what-you-can-do)
+- [Try the interactive notebook](#try-the-interactive-notebook)
 - [Core ideas](#core-ideas)
 - [Architecture](#architecture)
 - [Getting started](#getting-started)
@@ -34,6 +35,27 @@ Concept is pre-alpha: the document format may change before 1.0, so export copie
 
 The native `.concept` format is a versioned ZIP package: a manifest, a Yjs update, and content-addressed binary assets. Legacy single-update `.concept` files remain readable.
 
+## Try the interactive notebook
+
+Choose **Help → Create sample document** to make a local copy of **Signal Station 07**. Trace a mysterious pulse, listen to the plotted signal, edit the equipment sketch and check your theory against four simulated observations. Each copy starts fresh and works without a Drive account.
+
+Use **Insert** or type `/` in the editor. Click an inline label or use the pencil on a block to edit it. In a dialog, Ctrl/Cmd+Enter saves and Escape cancels.
+
+| Try                             | What you can do                                                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/status`, `/date`, `/progress` | Add a colored label, a calendar date or a percentage. **Follow document checklist** counts completed tasks throughout the document.               |
+| `/callout`                      | Choose Note, Tip, Important, Warning or Caution. Shift+Enter adds a line. Enter continues in a paragraph.                                         |
+| `/details`, `/flashcard`        | Fold a passage or write a question and answer. **Tools → Study cards** collects the deck, shuffles it on request and lets you retry missed cards. |
+| `/equation`, `/inline equation` | Preview LaTeX using KaTeX with locally bundled fonts.                                                                                             |
+| `/mermaid`                      | Edit a flowchart, sequence, state, class, entity relationship or XY diagram. Unsupported syntax can fall back to source text.                     |
+| `/sketch`                       | Draw freehand, lines, arrows, rectangles and ellipses. Move or erase individual strokes, toggle the grid and add alt text.                        |
+| `/calc`                         | Write one expression per line. Assign a value with `hours = 3` and refer to it later with `180 / hours`.                                          |
+| `/plot`                         | Try `a * sin(x)`, set the axis ranges and trace the curve. **Listen** loops the x range 100 times a second for two seconds.                       |
+
+Calculations and plots support `+ - * / ^`, parentheses, `pi`, `e`, and functions such as `sin`, `cos`, `sqrt`, `abs`, `ln` and `log` (base 10). Angles use radians. Expand a plot, diagram or sketch to zoom or download a PNG. Exploring a slider, revealing answers and studying stay local to the viewer. To share a new starting value for `a`, edit the plot and save it.
+
+**File → Download** saves the editable `.concept` file. HTML embeds MathML and SVG images with enough information to restore the blocks in Concept. Markdown preserves GitHub-style callouts, dollar-delimited equations and fenced Mermaid source. It flattens the other interactive blocks to text, including sketch descriptions. Printing reveals folded content and answers.
+
 ## Core ideas
 
 **Low cost per user.** Concept aims to make the cost of serving each user as low as practical. Editing and local persistence happen in the browser; document content is stored in the user's browser and, optionally, their Google Drive. Cloudflare Workers handle the application and authentication and relay live collaboration traffic through a Durable Object, but they never store or acknowledge document edits — Drive remains the only durable store.
@@ -44,7 +66,7 @@ The native `.concept` format is a versioned ZIP package: a manifest, a Yjs updat
 
 **Merge changes, don't overwrite them.** Documents use Yjs conflict-free replicated data types (CRDTs). Drive uploads use conditional requests: if the remote file has changed, Concept downloads its state, merges it with local changes, and retries. Open Drive documents can also join a live collaboration channel that relays Yjs updates and presence; if that channel is unavailable or turned off, Drive reconciliation alone keeps copies consistent.
 
-**Documents can grow beyond text.** Documents already embed images. Further dynamic blocks such as Mermaid diagrams, Excalidraw drawings, and YouTube embeds are directions for the project, not features available in this checkout.
+**Documents can grow beyond text.** Concept stores the source for diagrams, equations, sketches and plots alongside the text. The browser renders them locally without sending their contents to a rendering service.
 
 ## Architecture
 
@@ -135,11 +157,11 @@ pnpm exec node scripts/generate-auth-migration.ts migrations/0002_auth.sql
 
 ## Deployment
 
-Deployment has separate GitHub Actions entry points: [Preview](.github/workflows/preview.yml) runs on pull requests targeting `master`, and [Staging](.github/workflows/staging.yml) runs on pushes to `master` or manually. Each calls the shared [CI checks](.github/workflows/ci.yml) exactly once, then deploys only after those checks succeed, reusing the build artifact from the same run. Their workflow graphs contain only their respective deployment job. CI itself has no automatic triggers; running it manually performs checks only.
+[Preview](.github/workflows/preview.yml) runs the shared [CI checks](.github/workflows/ci.yml) on pull requests against any branch, including stacked PRs. [Staging](.github/workflows/staging.yml) runs on pushes to `master` or manually. Both workflows reuse the build artifact from their own successful checks. Running CI manually performs checks only.
 
 The shared checks cover formatting, linting, generated routes and Worker types, TypeScript, tests, the production build and bundle budget, dependency audits, and Gitleaks secret scanning. Dependency review on PRs and CodeQL (when the repository is public or `ENABLE_CODEQL` is set) remain advisory.
 
-- **Preview:** All PRs targeting `master` run the checks, but only same-repository PRs excluding Dependabot can deploy. The Preview workflow applies D1 migrations to the shared `concept-staging` database (via `wrangler.preview-migrations.jsonc`), deploys a `pr-<number>` Worker, and posts the preview URL on the PR. Preview URLs are public. [Preview Cleanup](.github/workflows/preview-cleanup.yml) deletes that Worker when the PR closes.
+- **Preview** deploys only for same-repository PRs targeting `master`, excluding Dependabot. The workflow applies D1 migrations to the shared `concept-staging` database (via `wrangler.preview-migrations.jsonc`), deploys a `pr-<number>` Worker, and posts the public preview URL on the PR. [Preview Cleanup](.github/workflows/preview-cleanup.yml) deletes that Worker when the PR closes.
 - **Staging:** The Staging workflow deploys the build artifact on `master` to the persistent `staging` Preview at <https://staging.concept.maddock.world>. It applies migrations to the separate `concept-trunk` database via `wrangler.staging-migrations.json` and uses that same binding for deployment. To deploy staging manually, run **Staging** with `master` selected; selecting another branch runs checks without deploying. Existing Cloudflare Access protection applies, and staging deployments remain serialized.
 - **Production:** The [Release workflow](.github/workflows/release.yml) calls [Deploy](.github/workflows/deploy.yml) for a published release tag, applying D1 migrations to the `concept` database and deploying the built Worker with serialized production deployments. Preview, Staging, and manual CI runs never deploy production.
 

@@ -23,7 +23,12 @@ mount. It must not land in the initial graph. Current examples:
 - Link dialog and floating link editor
   (`src/components/nova/plugins/LinkPlugin/`).
 - Document dialogs (`src/components/documents/dialogs/`).
+- Note dialogs, study sessions, figure zoom, sketch controls and plot playback
+  (`src/components/nova/notes/`).
+- KaTeX and its fonts (`notes/technical/equation.ts`) and the Mermaid
+  layout worker (`notes/technical/diagram-worker.ts`). Both load on demand
+  when previewing, displaying or exporting the corresponding source.
 
-When adding Excalidraw, KaTeX, Mermaid, date pickers, or other heavy
+When adding Excalidraw, date pickers, or other heavy
 dependencies, name the lazy-load boundary in the PR and re-run
 `pnpm run check:bundle`.

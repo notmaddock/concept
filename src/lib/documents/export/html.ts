@@ -1,3 +1,5 @@
+import notesCss from '#/components/nova/notes/notes.css?raw'
+import calloutCss from '#/components/nova/callouts/callouts.css?raw'
 import { $generateHtmlFromNodes } from '@lexical/html'
 import type { LexicalEditor } from 'lexical'
 import { linkAttributes, normalizeLinkUrl } from '../link-policy'
@@ -42,6 +44,8 @@ th p,td p { margin: 0; }
 tr { break-inside: avoid; }
 ${outlineHtmlStyles}
 ${columnLayoutExportCss}
+${calloutCss}
+${notesCss}
 @media print { @page { ${setup.mode === 'paper' ? `size: ${width}mm ${height}mm; margin: ${top}mm ${right}mm ${bottom}mm ${left}mm;` : 'margin: 25.4mm;'} } body { max-width: none; margin: 0; padding: 0; } }
 `
   output.head.prepend(charset, policy)
@@ -79,9 +83,8 @@ ${columnLayoutExportCss}
    * Export class policy: the exported document is standalone and its CSP is
    * `default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so app
    * theme classes cannot resolve. Keep only classes that carry exported
-   * meaning: Prism's `token` and `language-*` markers. KaTeX/Mermaid classes
-   * should be added to this allowlist with their inline styles when those
-   * exporters land. Everything else is stripped.
+   * meaning: Prism's `token` and `language-*` markers. Equations and diagrams
+   * are embedded separately as MathML and SVG images.
    */
   output.body.querySelectorAll('[class]').forEach((element) => {
     const isToken = element.classList.contains('token')

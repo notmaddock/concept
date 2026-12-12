@@ -23,7 +23,14 @@ const serializers: Record<
   ) => Promise<{ content: string; notice?: string }>
 > = {
   text: async (editor) => ({
-    content: editor.getEditorState().read(() => $getRoot().getTextContent()),
+    // Read blocks individually so dynamic labels are current and adjacent
+    // decorators do not run together in plain text.
+    content: editor.getEditorState().read(() =>
+      $getRoot()
+        .getChildren()
+        .map((block) => block.getTextContent())
+        .join('\n\n'),
+    ),
   }),
   markdown: async (editor) => {
     // Deferred import to avoid bundling Markdown transformers during initial load
@@ -32,17 +39,28 @@ const serializers: Record<
       { $isImageNode },
       { $isColumnLayoutNode },
       { $isTableCellNode },
+      { NoteNode },
     ] = await Promise.all([
       import('./markdown'),
       import('#/components/nova/nodes/ImageNode'),
       import('#/components/nova/columns/ColumnLayoutNode'),
       import('@lexical/table'),
+      import('#/components/nova/notes/NoteNode'),
     ])
     const state = editor.getEditorState()
     return state.read(() => {
-      const features = { images: false, columns: false, mergedCells: false }
+      const features = {
+        images: false,
+        columns: false,
+        mergedCells: false,
+        notes: false,
+      }
       const visit = (node: LexicalNode) => {
         if ($isImageNode(node)) features.images = true
+        if (node instanceof NoteNode) {
+          const note = node.getNote()
+          if (note && !('source' in note)) features.notes = true
+        }
         if ($isColumnLayoutNode(node)) features.columns = true
         if (
           $isTableCellNode(node) &&
@@ -54,6 +72,7 @@ const serializers: Record<
       visit($getRoot())
       const differences = [
         features.images ? 'represents images as alt text' : null,
+        features.notes ? 'converts interactive notes to text' : null,
         features.columns ? 'exports columns in reading order' : null,
         features.mergedCells ? 'flattens merged cells' : null,
       ].filter((difference) => difference !== null)
@@ -73,12 +92,22 @@ const serializers: Record<
     const html = state.read(() => exportHtml(editor, name))
     const output = new DOMParser().parseFromString(html, 'text/html')
     const images = imageElements(output)
+    const missing = output.querySelector('[data-concept-note]')
+      ? await (
+          await import('#/components/nova/notes/technical/technical-export')
+        ).renderTechnicalExports(output)
+      : 0
     const data = await resolveImageData(
       images.map(({ id }) => id),
       resolver,
     )
     for (const { element, id } of images) element.src = data.get(id)!
-    return { content: `<!doctype html>\n${output.documentElement.outerHTML}` }
+    return {
+      content: `<!doctype html>\n${output.documentElement.outerHTML}`,
+      notice: missing
+        ? 'Some equations or diagrams could not be rendered. Their source was preserved.'
+        : undefined,
+    }
   },
 }
 

@@ -1,0 +1,37 @@
+aside[data-concept-callout] {
+  --callout-color: #2874bc;
+  margin-block: 1rem;
+  border-inline-start: 3px solid var(--callout-color);
+  padding: 0.8rem 1.1rem;
+  border-radius: 0 0.8rem 0.8rem 0;
+  line-height: 1.6;
+  background: color-mix(in srgb, var(--callout-color) 9%, transparent);
+  break-inside: avoid;
+}
+
+aside[data-concept-callout]::before {
+  content: attr(data-concept-callout);
+  display: block;
+  width: fit-content;
+  font: 700 0.8rem/1.5 var(--font-sans, system-ui);
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--callout-color) 65%, currentColor);
+  margin-bottom: 0.2rem;
+  user-select: none;
+}
+
+aside[data-concept-callout='Tip'] {
+  --callout-color: #168463;
+}
+
+aside[data-concept-callout='Important'] {
+  --callout-color: #9161d1;
+}
+
+aside[data-concept-callout='Warning'] {
+  --callout-color: #c87b09;
+}
+
+aside[data-concept-callout='Caution'] {
+  --callout-color: #d14747;
+}

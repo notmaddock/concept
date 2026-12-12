@@ -8,11 +8,11 @@ import {
 } from 'lexical'
 import type { LexicalNode } from 'lexical'
 
-export function $insertImageBlocks(nodes: LexicalNode[]) {
+export function $insertBlocks(nodes: LexicalNode[]) {
   if (!nodes.length) return
   const selection = $getSelection()
   if (!$isRangeSelection(selection))
-    throw new Error('Choose a text position for the image.')
+    throw new Error('Choose a text position for this block.')
   selection.removeText()
   $insertNodeToNearestRootAtCaret(
     nodes[0],

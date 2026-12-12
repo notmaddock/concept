@@ -258,3 +258,28 @@ it('returns no warnings for supported Markdown', async () => {
   )
   expect(file.warnings).toEqual([])
 })
+
+it.each([
+  [
+    'html',
+    '<aside data-concept-callout="Tip"><strong>First</strong><br>Second</aside>',
+  ],
+  ['markdown', '> [!TIP]\n> **First**\n> Second'],
+] as const)(
+  'imports formatted %s callouts through Yjs',
+  async (format, source) => {
+    const { state, text } = await converted(
+      source,
+      format === 'html' ? 'Tip.html' : 'Tip.md',
+      format,
+    )
+    expect(state.root.children).toMatchObject([
+      {
+        type: 'callout',
+        $: { callout: 'Tip' },
+        children: [{ format: 1 }, { type: 'linebreak' }, { text: 'Second' }],
+      },
+    ])
+    expect(text).toBe('First\nSecond')
+  },
+)

@@ -1,0 +1,218 @@
+[data-note-color='Slate'] {
+  --note-accent: #788298;
+}
+[data-note-color='Blue'] {
+  --note-accent: #367fd8;
+}
+[data-note-color='Violet'] {
+  --note-accent: #9156d6;
+}
+[data-note-color='Rose'] {
+  --note-accent: #d55076;
+}
+[data-note-color='Amber'] {
+  --note-accent: #cc8310;
+}
+[data-note-color='Green'] {
+  --note-accent: #118366;
+}
+[data-note-selected] {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+span:is(
+  [data-note-kind='status'],
+  [data-note-kind='progress'],
+  [data-note-kind='date']
+) {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  vertical-align: baseline;
+  gap: 0.35rem;
+  padding: 0.1rem 0.48rem;
+  border-radius: 0.45rem;
+  font: 600 0.8rem/1.45 var(--font-sans, system-ui);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--note-accent, currentColor) 45%, currentColor);
+  background-color: color-mix(
+    in srgb,
+    var(--note-accent, currentColor) 13%,
+    transparent
+  );
+  print-color-adjust: exact;
+}
+span[data-note-kind='status']::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  flex: none;
+  border-radius: 100%;
+  background: var(--note-accent);
+}
+span[data-note-kind='progress'] progress {
+  height: 0.55rem;
+  width: 4.5rem;
+  flex-shrink: 1;
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--note-accent) 20%, transparent);
+}
+span[data-note-kind='progress'] progress::-webkit-progress-bar {
+  background: transparent;
+}
+span[data-note-kind='progress'] progress::-webkit-progress-value {
+  background: var(--note-accent);
+  border-radius: 999px;
+}
+span[data-note-kind='progress'] progress::-moz-progress-bar {
+  background: var(--note-accent);
+  border-radius: 999px;
+}
+figure[data-note-kind] {
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+}
+figure[data-note-kind='flashcard'] {
+  padding: 1.1rem 1.25rem;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 1rem;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+figure[data-note-kind='flashcard']::before {
+  content: 'Flashcard';
+  display: block;
+  font: 600 0.68rem/1.5 var(--font-sans, system-ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.7;
+  margin-bottom: 0.45rem;
+}
+figure[data-note-kind] summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+[data-note-body] {
+  white-space: pre-wrap;
+  margin-top: 0.75rem;
+  line-height: 1.65;
+}
+[data-note-kind='flashcard'] [data-note-body] {
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding-top: 0.75rem;
+}
+[data-note-kind='details'] [data-note-body] {
+  margin-inline-start: 0.5rem;
+  border-inline-start: 2px solid
+    color-mix(in srgb, currentColor 16%, transparent);
+  padding-inline-start: 1rem;
+}
+@media screen {
+  [data-note-body][data-collapsed] {
+    display: none;
+  }
+}
+@media print {
+  [data-note-selected] {
+    outline: none;
+  }
+}
+[data-note-kind='diagram'] img[data-diagram],
+[data-technical-preview] img[data-diagram] {
+  display: block;
+  max-width: 100%;
+  max-height: 32rem;
+  margin-inline: auto;
+}
+[data-note-kind='equation'],
+[data-technical-preview] {
+  text-align: center;
+  overflow-x: auto;
+}
+[data-note-kind='inline-equation'] {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+  line-height: 1;
+}
+[data-note-kind='equation'] .katex-display {
+  margin: 0.5em 0;
+}
+@media screen {
+  :is(
+      .dark:not([data-document-theme='sky']),
+      [data-document-theme='space'],
+      [data-document-theme='dusk']
+    )
+    :is(img[data-diagram], img[data-plot], img[data-sketch]) {
+    filter: invert(1) hue-rotate(180deg);
+  }
+}
+@media print {
+  [data-note-kind='equation'],
+  [data-note-kind='inline-equation'] {
+    overflow: visible;
+  }
+}
+img[data-sketch] {
+  display: block;
+  width: 100%;
+  border-radius: 0.85rem;
+}
+[data-plot-legend],
+[data-calculations] > div {
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  font: 0.875rem/1.6 var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-plot-legend] {
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-block-end: 0.5rem;
+  padding-inline-end: 3.75rem;
+}
+[data-plot-legend] output {
+  opacity: 0.8;
+}
+[data-calculations] {
+  padding: 0.8rem 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 1rem;
+  margin: 0;
+}
+[data-calculations] > div {
+  padding-block: 0.25rem;
+}
+[data-calculations] > div + div {
+  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+[data-calculations] dd {
+  margin: 0;
+  font-weight: 600;
+  color: color-mix(in srgb, currentColor 45%, #168463);
+}
+[data-note-kind='details'] > button {
+  padding-inline-end: 2.25rem;
+}
+:is(
+    [data-note-kind='calculation'],
+    [data-note-kind='diagram'],
+    [data-note-kind='equation']
+  )
+  > [data-note-tools] {
+  top: -0.75rem;
+}
+[data-note-kind='equation'] {
+  padding-block: 0.75rem;
+}
+[data-note-kind='equation'] > [data-note-tools] {
+  top: 0;
+}

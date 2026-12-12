@@ -156,25 +156,33 @@ export function useDocuments(
     }
   }, [id, loaded, error, storage, hasDocument])
 
-  const createDocument = useCallback(async () => {
-    if (createPending.current) return
-    createPending.current = true
-    setCreating(true)
-    try {
-      const created = await storage.create()
-      setDocuments((items) => [
-        created,
-        ...items.filter((item) => item.id !== created.id),
-      ])
-      setError('')
-      await navigate({ to: '/', hash: documentHash(created.id) })
-    } catch {
-      setError('Could not create the document. Please try again.')
-    } finally {
-      createPending.current = false
-      setCreating(false)
-    }
-  }, [storage, navigate])
+  const createDocument = useCallback(
+    async (
+      create?: () => Promise<{ document: DocumentInfo; heading?: string }>,
+    ) => {
+      if (createPending.current) return
+      createPending.current = true
+      setCreating(true)
+      try {
+        const { document: created, heading } = create
+          ? await create()
+          : { document: await storage.create(), heading: undefined }
+        setDocuments((items) => [
+          created,
+          ...items.filter((item) => item.id !== created.id),
+        ])
+        setError('')
+        const hash = documentHash(created.id)
+        await navigate({ to: '/', hash: heading ? hash + '~' + heading : hash })
+      } catch {
+        setError('Could not create the document. Please try again.')
+      } finally {
+        createPending.current = false
+        setCreating(false)
+      }
+    },
+    [storage, navigate],
+  )
 
   async function renameDocumentById(documentId: string, name: string) {
     const target = documents.find((item) => item.id === documentId)

@@ -7,16 +7,16 @@ import {
 } from 'lexical'
 import type { BaseSelection, LexicalEditor, NodeKey } from 'lexical'
 
-export interface ImageBookmark {
+export interface SelectionBookmark {
   selection: BaseSelection
   anchors: Array<{ key: NodeKey; text: string; size: number }>
 }
 
 // Live keys tolerate caret movement; changed anchors cancel rather than replacing
 // text that was edited while the picker or clipboard was preparing bytes.
-export function captureImageBookmark(
+export function captureSelectionBookmark(
   editor: LexicalEditor,
-): ImageBookmark | null {
+): SelectionBookmark | null {
   return editor.read('pending', () => {
     const selection = $getSelection()
     if (!selection) return null
@@ -41,7 +41,7 @@ export function captureImageBookmark(
   })
 }
 
-export function restoreImageBookmark(bookmark: ImageBookmark): void {
+export function restoreSelectionBookmark(bookmark: SelectionBookmark): void {
   for (const anchor of bookmark.anchors) {
     const node = $getNodeByKey(anchor.key)
     if (

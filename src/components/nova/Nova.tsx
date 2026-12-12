@@ -1,3 +1,6 @@
+import './notes/notes.css'
+import { NotesPlugin } from './notes/NotesPlugin'
+import './callouts/callouts.css'
 import '#/styles/editor.css'
 import './columns/column-layout.css'
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext'
@@ -92,6 +95,7 @@ export function Nova({
       <EditorModePlugin mode={mode} />
       <EditorShortcutsPlugin />
       <WordCountPlugin />
+      <NotesPlugin />
       <FindPlugin />
       <HeadingNavigationPlugin ready={ready} documentId={documentId} />
       <DocumentOutlinePlugin

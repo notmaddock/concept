@@ -31,8 +31,11 @@ import { describeAsset } from '#/lib/documents/assets'
 import type { AssetId, AssetRepository } from '#/lib/documents/assets'
 import { insertDocumentAssets } from '#/lib/documents/asset-session'
 import { $createImageNode, ImageNode } from '../nodes/ImageNode'
-import { captureImageBookmark, restoreImageBookmark } from './bookmark'
-import { $insertImageBlocks } from './insert-blocks'
+import {
+  captureSelectionBookmark,
+  restoreSelectionBookmark,
+} from '../utils/bookmark'
+import { $insertBlocks } from '../utils/insert-blocks'
 
 vi.mock('../nodes/ImageBlock', () => ({ ImageBlock: () => null }))
 const source = (letter = 'a') => ({
@@ -64,7 +67,7 @@ it('splits a paragraph and inserts ordered blocks with a trailing text position'
     text.select(6, 6)
   })
   f.update(() =>
-    $insertImageBlocks([
+    $insertBlocks([
       $createImageNode(source(), 'First'),
       $createImageNode(source('b'), 'Second'),
     ]),
@@ -95,7 +98,7 @@ it.each(['list', 'quote'])(
       )
       text.select(6, 6)
     })
-    f.update(() => $insertImageBlocks([$createImageNode(source())]))
+    f.update(() => $insertBlocks([$createImageNode(source())]))
     const children = f.json().root.children
     expect(children.map((node) => node.type)).toEqual([
       container,
@@ -117,11 +120,11 @@ it('restores the captured caret instead of inserting at a later selection', () =
     )
     a.selectEnd()
   })
-  const bookmark = captureImageBookmark(f.editor)!
+  const bookmark = captureSelectionBookmark(f.editor)!
   f.update(() => $getRoot().getLastChildOrThrow().selectEnd())
   f.update(() => {
-    restoreImageBookmark(bookmark)
-    $insertImageBlocks([$createImageNode(source())])
+    restoreSelectionBookmark(bookmark)
+    $insertBlocks([$createImageNode(source())])
   })
   expect(f.text().indexOf('[Image]')).toBeLessThan(f.text().indexOf('second'))
 })
@@ -134,7 +137,7 @@ it.each(['delete', 'edit'])(
       $getRoot().append(p)
       p.selectEnd()
     })
-    const bookmark = captureImageBookmark(f.editor)!
+    const bookmark = captureSelectionBookmark(f.editor)!
     f.update(() => {
       const p = $getRoot().getFirstChildOrThrow()
       if (operation === 'delete') p.remove()
@@ -148,7 +151,7 @@ it.each(['delete', 'edit'])(
     let error: unknown
     f.update(() => {
       try {
-        restoreImageBookmark(bookmark)
+        restoreSelectionBookmark(bookmark)
       } catch (value) {
         error = value
       }
@@ -167,7 +170,7 @@ it('undoes an ordered image batch in one action', async () => {
       p.selectEnd()
     })
     f.update(() =>
-      $insertImageBlocks([
+      $insertBlocks([
         $createImageNode(source(), 'One'),
         $createImageNode(source('b'), 'Two'),
       ]),
@@ -248,7 +251,7 @@ it('persists all bytes before binding references and synchronizes discrete updat
       insert: (descriptors) => {
         expect(blobs.size).toBe(2)
         f.update(() =>
-          $insertImageBlocks(
+          $insertBlocks(
             descriptors.map((descriptor) =>
               $createImageNode({ ...source(), assetId: descriptor.id }),
             ),
