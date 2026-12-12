@@ -1,3 +1,8 @@
+import {
+  noteKinds,
+  noteOptions,
+  OPEN_NOTE_COMMAND,
+} from '#/components/nova/notes/commands'
 import { calloutTypes } from '#/components/nova/callouts/CalloutNode'
 import {
   calloutIcons,
@@ -212,6 +217,16 @@ export function getBlockOptions(
       category: categories.BLOCKS,
       keywords: ['3 columns', 'layout', 'section'],
       onSelect: () => editor.dispatchCommand(SET_COLUMN_LAYOUT_COMMAND, 3),
+    }),
+    ...noteKinds.map((kind) => {
+      const { label, keywords, icon: Icon } = noteOptions[kind]
+      return new BlockOption(kind, {
+        title: label,
+        keywords,
+        icon: <Icon />,
+        category: 'Notes',
+        onSelect: () => editor.dispatchCommand(OPEN_NOTE_COMMAND, { kind }),
+      })
     }),
     ...calloutTypes.map((kind) => {
       const Icon = calloutIcons[kind]

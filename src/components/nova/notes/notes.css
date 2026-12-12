@@ -1,0 +1,108 @@
+[data-note-color='Slate'] {
+  --note-accent: #788298;
+}
+[data-note-color='Blue'] {
+  --note-accent: #367fd8;
+}
+[data-note-color='Violet'] {
+  --note-accent: #9156d6;
+}
+[data-note-color='Rose'] {
+  --note-accent: #d55076;
+}
+[data-note-color='Amber'] {
+  --note-accent: #cc8310;
+}
+[data-note-color='Green'] {
+  --note-accent: #118366;
+}
+[data-note-selected] {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+span:is(
+  [data-note-kind='status'],
+  [data-note-kind='progress'],
+  [data-note-kind='date']
+) {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  vertical-align: baseline;
+  gap: 0.35rem;
+  padding: 0.1rem 0.48rem;
+  border-radius: 0.45rem;
+  font: 600 0.8rem/1.45 var(--font-sans, system-ui);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--note-accent, currentColor) 45%, currentColor);
+  background-color: color-mix(
+    in srgb,
+    var(--note-accent, currentColor) 13%,
+    transparent
+  );
+  print-color-adjust: exact;
+}
+span[data-note-kind='status']::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  flex: none;
+  border-radius: 100%;
+  background: var(--note-accent);
+}
+span[data-note-kind='progress'] progress {
+  height: 0.55rem;
+  width: 4.5rem;
+  flex-shrink: 1;
+  accent-color: var(--note-accent);
+}
+figure[data-note-kind] {
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+}
+figure[data-note-kind='flashcard'] {
+  padding: 1.1rem 1.25rem;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 1rem;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+figure[data-note-kind='flashcard']::before {
+  content: 'Flashcard';
+  display: block;
+  font: 600 0.68rem/1.5 var(--font-sans, system-ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.7;
+  margin-bottom: 0.45rem;
+}
+figure[data-note-kind] summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+[data-note-body] {
+  white-space: pre-wrap;
+  margin-top: 0.75rem;
+  line-height: 1.65;
+}
+[data-note-kind='flashcard'] [data-note-body] {
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding-top: 0.75rem;
+}
+[data-note-kind='details'] [data-note-body] {
+  margin-inline-start: 0.5rem;
+  border-inline-start: 2px solid
+    color-mix(in srgb, currentColor 16%, transparent);
+  padding-inline-start: 1rem;
+}
+@media screen {
+  [data-note-body][data-collapsed] {
+    display: none;
+  }
+}
+@media print {
+  [data-note-selected] {
+    outline: none;
+  }
+}

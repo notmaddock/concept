@@ -1,3 +1,10 @@
+import {
+  noteKinds,
+  noteOptions,
+  OPEN_NOTE_COMMAND,
+  STUDY_CARDS_COMMAND,
+} from '#/components/nova/notes/commands'
+import type { NoteKind } from '#/components/nova/notes/note'
 import { calloutTypes } from '#/components/nova/callouts/CalloutNode'
 import {
   calloutIcons,
@@ -100,7 +107,9 @@ type NavigationContext = {
   onInsertLink?: () => void
   onInsertCodeBlock?: () => void
   onInsertPageBreak: () => void
-  onCallout: (kind: (typeof calloutTypes)[number]) => void
+  onNote: (kind: NoteKind) => void
+  onStudy: () => void
+  onCallout: (kind: (typeof calloutTypes)[number]) => Promise<void>
   onInsertTable: () => void
   onInsertContents: () => void
   outlineOpen: boolean
@@ -466,6 +475,13 @@ export const documentNavigation: MenuDefinition[] = [
         onSelect: (context) => context.onInsertCodeBlock?.(),
         disabled: (context) => Boolean(context.readOnly),
       },
+      ...noteKinds.map((kind) => ({
+        id: `insert-${kind}`,
+        ...noteOptions[kind],
+        focusAfterSelect: 'panel' as const,
+        onSelect: (context: NavigationContext) => context.onNote(kind),
+        disabled: (context: NavigationContext) => Boolean(context.readOnly),
+      })),
       {
         id: 'insert-page-break',
         label: 'Page break',
@@ -530,6 +546,14 @@ export const documentNavigation: MenuDefinition[] = [
   {
     label: 'Tools',
     items: [
+      {
+        id: 'study-cards',
+        label: 'Study cards',
+        icon: noteOptions.flashcard.icon,
+        keywords: ['review', 'quiz', 'deck', 'flashcards'],
+        focusAfterSelect: 'panel',
+        onSelect: (context) => context.onStudy(),
+      },
       {
         id: 'word-count',
         label: 'Word count',
@@ -657,6 +681,15 @@ export function useDocumentNavigationOptions(
     },
     onInsertPageBreak: () => {
       workspace.editorRef.current?.dispatchCommand(INSERT_PAGE_BREAK, undefined)
+    },
+    onNote: (kind) => {
+      workspace.editorRef.current?.dispatchCommand(OPEN_NOTE_COMMAND, { kind })
+    },
+    onStudy: () => {
+      workspace.editorRef.current?.dispatchCommand(
+        STUDY_CARDS_COMMAND,
+        undefined,
+      )
     },
     onCallout: async (kind) => {
       const editor = workspace.editorRef.current

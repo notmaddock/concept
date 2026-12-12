@@ -1,3 +1,4 @@
+import notesCss from '#/components/nova/notes/notes.css?raw'
 import calloutCss from '#/components/nova/callouts/callouts.css?raw'
 import { $generateHtmlFromNodes } from '@lexical/html'
 import type { LexicalEditor } from 'lexical'
@@ -44,6 +45,7 @@ tr { break-inside: avoid; }
 ${outlineHtmlStyles}
 ${columnLayoutExportCss}
 ${calloutCss}
+${notesCss}
 @media print { @page { ${setup.mode === 'paper' ? `size: ${width}mm ${height}mm; margin: ${top}mm ${right}mm ${bottom}mm ${left}mm;` : 'margin: 25.4mm;'} } body { max-width: none; margin: 0; padding: 0; } }
 `
   output.head.prepend(charset, policy)

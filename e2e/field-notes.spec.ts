@@ -52,3 +52,89 @@ test('changes callout type without losing formatting, exits on Enter and restore
   await page.reload()
   await expect(note).toContainText('Observe', { timeout: 15000 })
 })
+
+async function submit(page: Page, name = 'Insert') {
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name, exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(content(page)).toBeFocused()
+}
+
+test('inserts, edits, undoes and reloads inline items in a sentence', async ({
+  page,
+}) => {
+  const editor = content(page)
+  await page.keyboard.type('Track ')
+  await slash(page, 'status', 'Status')
+  await page.getByLabel('Label', { exact: true }).fill('On schedule')
+  await page.getByRole('button', { name: 'Green' }).click()
+  await submit(page)
+  await page.keyboard.type(' by ')
+  await slash(page, 'date', 'Date')
+  await page.getByLabel('Date', { exact: true }).fill('2026-03-08')
+  await page.getByRole('button', { name: /ISO/ }).click()
+  await submit(page)
+  await page.keyboard.type(' at ')
+  await slash(page, 'progress', 'Progress')
+  await page.getByLabel('Percentage').fill('72')
+  await submit(page)
+  await expect(editor.locator('p')).toHaveText(
+    'Track On schedule by 2026-03-08 at 72%',
+  )
+  const tag = editor.locator('[data-note-kind=status]')
+  await tag.click()
+  await page.getByLabel('Label', { exact: true }).fill('Complete')
+  await submit(page, 'Save')
+  await expect(tag).toHaveText('Complete')
+  await page.keyboard.press('Control+z')
+  await expect(tag).toHaveText('On schedule')
+  await expect(
+    page.getByRole('button', { name: 'All changes saved locally' }),
+  ).toBeVisible()
+  await page.reload()
+  await expect(editor.locator('p')).toHaveText(
+    'Track On schedule by 2026-03-08 at 72%',
+    { timeout: 15000 },
+  )
+  await tag.click()
+  await submit(page, 'Remove')
+  await expect(tag).toHaveCount(0)
+})
+
+test('studies cards with a retry round and prints hidden answers', async ({
+  page,
+}) => {
+  const editor = content(page)
+  for (const [question, answer] of [
+    ['First question', 'First answer'],
+    ['Second question', 'Second answer'],
+  ]) {
+    await slash(page, 'flashcard', 'Flashcard')
+    await page.getByLabel('Question').fill(question)
+    await page.getByLabel('Answer').fill(answer)
+    await submit(page)
+  }
+  const first = editor.getByText('First answer')
+  await expect(first).toBeHidden()
+  await editor.getByText('First question').click()
+  await expect(first).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Tools' }).click()
+  await page.getByRole('menuitem', { name: 'Study cards' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Study cards' })
+  await expect(dialog).toContainText('First question')
+  await dialog.getByText('Reveal answer').click()
+  await expect(dialog).toContainText('First answer')
+  await dialog.getByText('Review again').click()
+  await expect(dialog).toContainText('Second question')
+  await dialog.getByText('Reveal answer').click()
+  await dialog.getByText('Got it').click()
+  await dialog.getByText('Retry missed (1)').click()
+  await expect(dialog).toContainText('First question')
+  await dialog.getByText('Reveal answer').click()
+  await dialog.getByText('Got it').click()
+  await expect(dialog).toContainText('All cards mastered')
+  await dialog.getByText('Done').click()
+  await expect(editor.getByText('Second answer')).toBeHidden()
+  await page.emulateMedia({ media: 'print' })
+  await expect(editor.getByText('Second answer')).toBeVisible()
+})

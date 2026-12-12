@@ -38,6 +38,8 @@ const referenceFreeTypes = new Set([
   'heading',
   'quote',
   'callout',
+  'inline-note',
+  'block-note',
   'list',
   'listitem',
   'code',

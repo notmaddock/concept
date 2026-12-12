@@ -1,3 +1,4 @@
+import { InlineNoteNode, BlockNoteNode } from './notes/NoteNode'
 import { CalloutNode } from './callouts/CalloutNode'
 import { CodeHighlightNode, CodeNode } from '@lexical/code'
 import { HorizontalRuleNode } from '@lexical/extension'
@@ -17,6 +18,8 @@ export const documentNodes: Array<Klass<LexicalNode>> = [
   HeadingNode,
   QuoteNode,
   CalloutNode,
+  InlineNoteNode,
+  BlockNoteNode,
   ListNode,
   ListItemNode,
   HorizontalRuleNode,

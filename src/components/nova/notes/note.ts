@@ -1,0 +1,89 @@
+import { z } from 'zod'
+
+export const colors = [
+  'Slate',
+  'Blue',
+  'Violet',
+  'Rose',
+  'Amber',
+  'Green',
+] as const
+export const dateFormats = ['Short', 'Long', 'ISO'] as const
+const fold = {
+  title: z.string().trim().min(1).max(240),
+  body: z.string().trim().min(1).max(8000),
+}
+
+export const noteSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('status'),
+    label: z.string().trim().min(1).max(60),
+    color: z.enum(colors),
+  }),
+  z.object({
+    kind: z.literal('date'),
+    date: z.iso.date(),
+    format: z.enum(dateFormats),
+  }),
+  z.object({
+    kind: z.literal('progress'),
+    value: z.number().int().min(0).max(100),
+    color: z.enum(colors),
+  }),
+  z.object({ kind: z.literal('flashcard'), ...fold }),
+  z.object({ kind: z.literal('details'), ...fold }),
+])
+export type Note = z.infer<typeof noteSchema>
+export type NoteKind = Note['kind']
+export type Flashcard = Extract<Note, { kind: 'flashcard' }>
+
+export function inlineNote(note: Note) {
+  return (
+    note.kind === 'status' || note.kind === 'date' || note.kind === 'progress'
+  )
+}
+
+export function noteText(note: Note): string {
+  switch (note.kind) {
+    case 'date':
+      return note.format === 'ISO'
+        ? note.date
+        : new Intl.DateTimeFormat('en', {
+            dateStyle: note.format === 'Long' ? 'full' : 'medium',
+            timeZone: 'UTC',
+          }).format(new Date(note.date + 'T00:00:00Z'))
+    case 'status':
+      return note.label
+    case 'progress':
+      return note.value + '%'
+    case 'flashcard':
+    case 'details':
+      return note.title + '\n' + note.body
+  }
+}
+
+export function parseNote(input: unknown): Note | null {
+  const parsed = noteSchema.safeParse(input)
+  return parsed.success ? parsed.data : null
+}
+
+export function initialNote(kind: NoteKind, selection: string): Note {
+  switch (kind) {
+    case 'status':
+      return {
+        kind,
+        label: selection.slice(0, 60) || 'In progress',
+        color: 'Blue',
+      }
+    case 'date': {
+      const today = new Date()
+      today.setMinutes(today.getMinutes() - today.getTimezoneOffset())
+      return { kind, date: today.toISOString().slice(0, 10), format: 'Short' }
+    }
+    case 'progress':
+      return { kind, value: 50, color: 'Green' }
+    case 'flashcard':
+    case 'details':
+      return { kind, title: '', body: selection.slice(0, 8000) }
+  }
+}

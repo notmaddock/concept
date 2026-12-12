@@ -40,9 +40,16 @@ const serializers: Record<
     ])
     const state = editor.getEditorState()
     return state.read(() => {
-      const features = { images: false, columns: false, mergedCells: false }
+      const features = {
+        images: false,
+        columns: false,
+        mergedCells: false,
+        notes: false,
+      }
       const visit = (node: LexicalNode) => {
         if ($isImageNode(node)) features.images = true
+        if (node.getType() === 'block-note' || node.getType() === 'inline-note')
+          features.notes = true
         if ($isColumnLayoutNode(node)) features.columns = true
         if (
           $isTableCellNode(node) &&
@@ -54,6 +61,7 @@ const serializers: Record<
       visit($getRoot())
       const differences = [
         features.images ? 'represents images as alt text' : null,
+        features.notes ? 'converts interactive notes to text' : null,
         features.columns ? 'exports columns in reading order' : null,
         features.mergedCells ? 'flattens merged cells' : null,
       ].filter((difference) => difference !== null)
