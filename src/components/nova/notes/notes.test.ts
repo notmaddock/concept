@@ -1,3 +1,4 @@
+import { $createListNode, $createListItemNode } from '@lexical/list'
 import { expect, it } from 'vitest'
 import {
   $createParagraphNode,
@@ -95,4 +96,54 @@ it('preserves inline and block notes through clipboard-safe HTML and exports rea
   const text = await serializeExport(editor, 'Test', 'text')
   expect(text.content).toContain('A < B0%Thursday, February 29, 2024')
   expect(text.content).toContain(noteText(flashcard))
+})
+
+it('derives progress from checklist tasks across levels and exports the current count', async () => {
+  const editor = fixture()
+  const label = { ...progress, checklist: true }
+  editor.update(
+    () => {
+      const item = (checked?: boolean) =>
+        $createListItemNode(checked).append($createTextNode('Task'))
+      $getRoot().append(
+        $createParagraphNode().append($createNoteNode(label)),
+        $createListNode('bullet').append(item()),
+        $createListNode('check').append(
+          item(true),
+          $createListItemNode().append(
+            $createListNode('check').append(item(true)),
+          ),
+          item(false),
+        ),
+      )
+    },
+    { discrete: true },
+  )
+  const before = editor.getEditorState().toJSON()
+  for (const format of ['html', 'text', 'markdown'] as const) {
+    const { content } = await serializeExport(editor, 'Checklist', format)
+    expect(content).toContain('67%')
+    if (format === 'html') {
+      const doc = sanitizedHtml(content)
+      expect(doc.querySelector('progress')?.value).toBe(67)
+      expect(
+        doc
+          .querySelector('[data-concept-note]')
+          ?.getAttribute('data-concept-note'),
+      ).toContain('checklist')
+    }
+  }
+  expect(editor.getEditorState().toJSON()).toEqual(before)
+  editor.update(
+    () => {
+      $getRoot()
+        .getChildren()
+        .slice(1)
+        .forEach((node) => node.remove())
+    },
+    { discrete: true },
+  )
+  expect((await serializeExport(editor, 'Checklist', 'text')).content).toBe(
+    '0%',
+  )
 })

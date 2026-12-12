@@ -12,6 +12,7 @@ import {
 import { lazy, Suspense, useId, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '#/components/ui/button'
+import { useChecklistProgress } from './checklist'
 import { noteOptions, OPEN_NOTE_COMMAND, STUDY_CARDS_COMMAND } from './commands'
 import { inlineNote, noteText } from './note'
 import type { Note } from './note'
@@ -127,7 +128,16 @@ function ExpandFigure({ nodeKey, title }: { nodeKey: NodeKey; title: string }) {
   )
 }
 
-export function NoteView({ nodeKey, note }: { nodeKey: NodeKey; note: Note }) {
+export function NoteView({
+  nodeKey,
+  note: stored,
+}: {
+  nodeKey: NodeKey
+  note: Note
+}) {
+  const automatic = stored.kind === 'progress' && stored.checklist
+  const percent = useChecklistProgress(Boolean(automatic))
+  const note = automatic ? { ...stored, value: percent } : stored
   const [editor] = useLexicalComposerContext()
   const editable = useLexicalEditable()
   const [selected] = useLexicalNodeSelection(nodeKey)
@@ -153,7 +163,7 @@ export function NoteView({ nodeKey, note }: { nodeKey: NodeKey; note: Note }) {
         variant="ghost"
         type="button"
         size="xs"
-        title={label}
+        title={automatic ? 'Edit checklist progress' : label}
         aria-label={label + ', ' + noteText(note)}
         data-note-selected={selected || undefined}
         className="inline h-auto max-w-full rounded-md p-0 align-baseline font-inherit whitespace-normal hover:bg-transparent"

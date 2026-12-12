@@ -23,7 +23,14 @@ const serializers: Record<
   ) => Promise<{ content: string; notice?: string }>
 > = {
   text: async (editor) => ({
-    content: editor.getEditorState().read(() => $getRoot().getTextContent()),
+    // Read blocks individually so dynamic labels are current and adjacent
+    // decorators do not run together in plain text.
+    content: editor.getEditorState().read(() =>
+      $getRoot()
+        .getChildren()
+        .map((block) => block.getTextContent())
+        .join('\n\n'),
+    ),
   }),
   markdown: async (editor) => {
     // Deferred import to avoid bundling Markdown transformers during initial load

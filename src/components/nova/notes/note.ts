@@ -30,6 +30,7 @@ export const noteSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('progress'),
+    checklist: z.boolean().optional(),
     value: z.number().int().min(0).max(100),
     color: z.enum(colors),
   }),

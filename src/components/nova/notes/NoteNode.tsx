@@ -11,6 +11,7 @@ import type { JSX } from 'react'
 import { noteText, inlineNote, parseNote } from './note'
 import type { Note } from './note'
 import { exportNote, readNoteElement } from './note-html'
+import { $displayNote } from './checklist'
 import { NoteView } from './NoteView'
 
 const noteState = createState('note', { parse: parseNote })
@@ -41,7 +42,7 @@ export abstract class NoteNode extends DecoratorNode<JSX.Element> {
   }
 
   getTextContent(): string {
-    const note = this.getNote()
+    const note = $displayNote(this.getNote())
     return note ? noteText(note) : '[Unsupported content]'
   }
 
@@ -54,7 +55,7 @@ export abstract class NoteNode extends DecoratorNode<JSX.Element> {
   }
 
   exportDOM(): DOMExportOutput {
-    const note = this.getNote()
+    const note = $displayNote(this.getNote())
     return {
       element: note
         ? exportNote($getDocument(), note)

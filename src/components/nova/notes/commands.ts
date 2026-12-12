@@ -34,7 +34,7 @@ export const noteOptions = {
   progress: {
     label: 'Progress',
     icon: CircleGaugeIcon,
-    keywords: ['percentage', 'meter', 'bar'],
+    keywords: ['percentage', 'meter', 'bar', 'tasks', 'checklist'],
   },
   equation: {
     label: 'Equation',

@@ -2,6 +2,8 @@ import { NumberFields } from './numbers/NumberFields'
 import { TechnicalFields } from './technical/TechnicalFields'
 import { CheckIcon } from 'lucide-react'
 import { Button } from '#/components/ui/button'
+import { useChecklistProgress } from './checklist'
+import { Switch } from '#/components/ui/switch'
 import { Label } from '#/components/ui/label'
 import { Textarea } from '#/components/ui/textarea'
 import { Input } from '#/components/ui/input'
@@ -44,6 +46,8 @@ export function NoteFields({
   note: Note
   change: (next: Note) => void
 }) {
+  const automatic = note.kind === 'progress' && note.checklist
+  const percent = useChecklistProgress(Boolean(automatic))
   switch (note.kind) {
     case 'plot':
     case 'calculation':
@@ -113,7 +117,9 @@ export function NoteFields({
         <>
           <div className="grid min-h-14 place-items-center rounded-xl bg-muted/50">
             {note.kind !== 'progress' || Number.isFinite(note.value) ? (
-              <InlineLabel note={note} />
+              <InlineLabel
+                note={automatic ? { ...note, value: percent } : note}
+              />
             ) : null}
           </div>
           {note.kind === 'status' ? (
@@ -132,19 +138,39 @@ export function NoteFields({
             </>
           ) : (
             <>
-              <Label htmlFor="note-value">Percentage</Label>
-              <Input
-                id="note-value"
-                autoFocus
-                type="number"
-                min={0}
-                max={100}
-                step={1}
-                value={Number.isNaN(note.value) ? '' : note.value}
-                onChange={(event) =>
-                  change({ ...note, value: event.target.valueAsNumber })
-                }
-              />
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="note-checklist">
+                  Follow document checklist
+                </Label>
+                <Switch
+                  id="note-checklist"
+                  checked={Boolean(note.checklist)}
+                  onCheckedChange={(checklist) =>
+                    change({
+                      ...note,
+                      checklist,
+                      value: checklist ? 0 : percent,
+                    })
+                  }
+                />
+              </div>
+              {!automatic && (
+                <>
+                  <Label htmlFor="note-value">Percentage</Label>
+                  <Input
+                    id="note-value"
+                    autoFocus
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={Number.isNaN(note.value) ? '' : note.value}
+                    onChange={(event) =>
+                      change({ ...note, value: event.target.valueAsNumber })
+                    }
+                  />
+                </>
+              )}
             </>
           )}
           <ColorPicker
