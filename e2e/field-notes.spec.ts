@@ -139,6 +139,38 @@ test('studies cards with a retry round and prints hidden answers', async ({
   await expect(editor.getByText('Second answer')).toBeVisible()
 })
 
+async function checkFigure(page: Page, name: string) {
+  const editor = content(page)
+  await editor
+    .getByRole('button', { name: 'Expand ' + name.toLowerCase() })
+    .click()
+  const dialog = page.getByRole('dialog', { name })
+  await dialog.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(dialog.getByRole('button', { name: 'Fit width' })).toHaveText(
+    '150%',
+  )
+  const frame = dialog.getByRole('region', { name: 'Figure' })
+  await expect
+    .poll(() => frame.evaluate((el) => el.scrollWidth / el.clientWidth))
+    .toBeGreaterThan(1.45)
+  await dialog.getByRole('button', { name: 'Fit width' }).click()
+  await expect(dialog.getByRole('button', { name: 'Fit width' })).toHaveText(
+    '100%',
+  )
+  const file = page.waitForEvent('download')
+  await dialog.getByText('Download PNG').click()
+  const download = await file
+  expect(download.suggestedFilename()).toBe(name + '.png')
+  const stream = await download.createReadStream()
+  const chunks: Buffer[] = []
+  for await (const chunk of stream) chunks.push(chunk)
+  const png = Buffer.concat(chunks)
+  expect(png.subarray(1, 4).toString()).toBe('PNG')
+  expect(png.readUInt32BE(16)).toBeGreaterThan(300)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+}
+
 test('previews local math and Mermaid and edits the restored diagram', async ({
   page,
 }) => {
@@ -174,6 +206,7 @@ test('previews local math and Mermaid and edits the restored diagram', async ({
   await expect(editor.locator('img[data-diagram]')).toBeVisible({
     timeout: 15000,
   })
+  await checkFigure(page, 'Mermaid diagram')
   await editor.getByRole('button', { name: 'Edit mermaid diagram' }).click()
   await expect(dialog.getByLabel('Mermaid', { exact: true })).toHaveValue(
     /flowchart LR/,
@@ -203,6 +236,7 @@ test('traces a graph locally and calculates named values', async ({ page }) => {
   await trace.focus()
   await trace.press('End')
   await expect(plot.locator('output')).toContainText('y = 16.8')
+  await checkFigure(page, 'Function plot')
   await expect(
     page.getByRole('button', { name: 'All changes saved locally' }),
   ).toBeVisible()

@@ -6,7 +6,7 @@ import { parseNote } from './note'
 import { $createNoteNode, BlockNoteNode, InlineNoteNode } from './NoteNode'
 
 function escape(text: string) {
-  return text.replace(/[&<>"'\\`*_{}[\]()#!|~+.-]/g, '\\$&')
+  return text.replace(/[&<>"'\\`*_{}[\]()#!|~]/g, '\\$&')
 }
 
 export const inlineNoteMarkdown: TextMatchTransformer = {

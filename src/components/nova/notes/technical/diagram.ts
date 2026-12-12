@@ -31,15 +31,19 @@ function render(source: string) {
     worker.onerror = fail
     worker.onmessage = ({ data }: MessageEvent<{ svg: string | null }>) => {
       if (!data.svg || data.svg.length > 1_000_000) return fail()
-      clearTimeout(timeout)
-      idle = setTimeout(stopWorker, 30000)
-      const safe = DOMPurify.sanitize(data.svg, {
-        USE_PROFILES: { svg: true },
-        FORBID_TAGS: ['foreignObject', 'image', 'a', 'animate', 'set', 'use'],
-        FORBID_ATTR: ['href', 'xlink:href'],
-      })
-      if (!safe.startsWith('<svg')) return fail()
-      resolve('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(safe))
+      try {
+        const safe = DOMPurify.sanitize(data.svg, {
+          USE_PROFILES: { svg: true },
+          FORBID_TAGS: ['foreignObject', 'image', 'a', 'animate', 'set', 'use'],
+          FORBID_ATTR: ['href', 'xlink:href'],
+        })
+        if (!safe.startsWith('<svg')) return fail()
+        resolve('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(safe))
+        clearTimeout(timeout)
+        idle = setTimeout(stopWorker, 30000)
+      } catch {
+        fail()
+      }
     }
     worker.postMessage(source)
   })

@@ -19,7 +19,11 @@ function Curve({ note, preview }: { note: Plot; preview: boolean }) {
   if (!curve) return <code>{note.formula}</code>
   const { x, y, cx, cy } = curve.sample(position)
   const { left, right, top, bottom, width, height } = frame
-  const probe = 'x = ' + formatNumber(x, 5) + '   y = ' + formatNumber(y, 5)
+  // Trigonometric zero crossings often leave a sub-pixel rounding error.
+  const displayY =
+    Math.abs(y) < (note.ymax - note.ymin) * Number.EPSILON * 8 ? 0 : y
+  const probe =
+    'x = ' + formatNumber(x, 5) + '   y = ' + formatNumber(displayY, 5)
   return (
     <>
       <div data-plot-legend="">

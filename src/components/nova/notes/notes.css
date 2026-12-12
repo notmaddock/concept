@@ -55,7 +55,22 @@ span[data-note-kind='progress'] progress {
   height: 0.55rem;
   width: 4.5rem;
   flex-shrink: 1;
-  accent-color: var(--note-accent);
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--note-accent) 20%, transparent);
+}
+span[data-note-kind='progress'] progress::-webkit-progress-bar {
+  background: transparent;
+}
+span[data-note-kind='progress'] progress::-webkit-progress-value {
+  background: var(--note-accent);
+  border-radius: 999px;
+}
+span[data-note-kind='progress'] progress::-moz-progress-bar {
+  background: var(--note-accent);
+  border-radius: 999px;
 }
 figure[data-note-kind] {
   margin: 1rem 0;
@@ -129,7 +144,12 @@ figure[data-note-kind] summary {
   margin: 0.5em 0;
 }
 @media screen {
-  .dark img[data-diagram] {
+  :is(
+      .dark:not([data-document-theme='sky']),
+      [data-document-theme='space'],
+      [data-document-theme='dusk']
+    )
+    :is(img[data-diagram], img[data-plot]) {
     filter: invert(1) hue-rotate(180deg);
   }
 }
@@ -152,7 +172,7 @@ figure[data-note-kind] summary {
   flex-wrap: wrap;
   gap: 0.25rem;
   margin-block-end: 0.5rem;
-  padding-inline-end: 1.75rem;
+  padding-inline-end: 3.75rem;
 }
 [data-plot-legend] output {
   opacity: 0.8;
@@ -174,11 +194,20 @@ figure[data-note-kind] summary {
   font-weight: 600;
   color: color-mix(in srgb, currentColor 45%, #168463);
 }
-[data-note-kind='calculation'] > .absolute {
+[data-note-kind='details'] > button {
+  padding-inline-end: 2.25rem;
+}
+:is(
+    [data-note-kind='calculation'],
+    [data-note-kind='diagram'],
+    [data-note-kind='equation']
+  )
+  > [data-note-tools] {
   top: -0.75rem;
 }
-@media screen {
-  .dark img[data-plot] {
-    filter: invert(1) hue-rotate(180deg);
-  }
+[data-note-kind='equation'] {
+  padding-block: 0.75rem;
+}
+[data-note-kind='equation'] > [data-note-tools] {
+  top: 0;
 }

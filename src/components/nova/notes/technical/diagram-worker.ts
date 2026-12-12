@@ -13,6 +13,7 @@ self.onmessage = ({ data }: MessageEvent<string>) => {
     const svg = renderMermaidSVG(data, {
       bg: '#ffffff',
       fg: '#293744',
+      muted: '#394c58',
       accent: '#127f75',
       surface: '#eff7f5',
       border: '#75a39e',

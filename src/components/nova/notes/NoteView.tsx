@@ -4,16 +4,19 @@ import { useLexicalNodeSelection } from '@lexical/react/useLexicalNodeSelection'
 import type { NodeKey } from 'lexical'
 import {
   CalendarDaysIcon,
+  Maximize2Icon,
   ChevronRightIcon,
   PencilIcon,
   LayersIcon,
 } from 'lucide-react'
 import { lazy, Suspense, useId, useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from '#/components/ui/button'
 import { noteOptions, OPEN_NOTE_COMMAND, STUDY_CARDS_COMMAND } from './commands'
 import { inlineNote, noteText } from './note'
 import type { Note } from './note'
 
+const FigureDialog = lazy(() => import('./FigureDialog'))
 const NumberView = lazy(() => import('./numbers/NumberView'))
 const TechnicalView = lazy(() => import('./technical/TechnicalView'))
 
@@ -81,6 +84,49 @@ function Fold({
   )
 }
 
+function ExpandFigure({ nodeKey, title }: { nodeKey: NodeKey; title: string }) {
+  const [editor] = useLexicalComposerContext()
+  const [figure, setFigure] = useState<{ src: string; alt: string } | null>(
+    null,
+  )
+  const label = 'Expand ' + title.toLowerCase()
+
+  function expand() {
+    const image = editor
+      .getElementByKey(nodeKey)
+      ?.querySelector<HTMLImageElement>('img[data-diagram],img[data-plot]')
+    if (!image) {
+      toast.error('Wait for the figure to render or check its source.')
+      return
+    }
+    setFigure({ src: image.src, alt: image.alt })
+  }
+
+  return (
+    <>
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="ghost"
+        onClick={expand}
+        aria-label={label}
+        title={label}
+      >
+        <Maximize2Icon />
+      </Button>
+      {figure && (
+        <Suspense fallback={null}>
+          <FigureDialog
+            {...figure}
+            title={title}
+            close={() => setFigure(null)}
+          />
+        </Suspense>
+      )}
+    </>
+  )
+}
+
 export function NoteView({ nodeKey, note }: { nodeKey: NodeKey; note: Note }) {
   const [editor] = useLexicalComposerContext()
   const editable = useLexicalEditable()
@@ -123,9 +169,25 @@ export function NoteView({ nodeKey, note }: { nodeKey: NodeKey; note: Note }) {
       data-note-kind={note.kind}
       data-note-selected={selected || undefined}
       className="group/note relative"
-      onDoubleClick={editable && preview ? edit : undefined}
+      onDoubleClick={(event) => {
+        if (
+          editable &&
+          event.target instanceof Element &&
+          event.target.closest('img, [role=math]')
+        )
+          edit()
+      }}
     >
-      <div className="absolute end-1 top-1 z-1 flex items-center gap-1 rounded-lg bg-popover text-popover-foreground opacity-0 shadow-sm transition-opacity group-hover/note:opacity-100 focus-within:opacity-100 pointer-coarse:static pointer-coarse:mb-2 pointer-coarse:w-fit pointer-coarse:opacity-100 print:hidden">
+      <div
+        data-note-tools=""
+        className="absolute end-1 top-1 z-1 flex items-center gap-1 rounded-lg bg-popover text-popover-foreground opacity-0 shadow-sm transition-opacity group-hover/note:opacity-100 focus-within:opacity-100 max-sm:opacity-100 pointer-coarse:opacity-100 print:hidden"
+      >
+        {(note.kind === 'plot' || note.kind === 'diagram') && (
+          <ExpandFigure
+            nodeKey={nodeKey}
+            title={noteOptions[note.kind].label}
+          />
+        )}
         {note.kind === 'flashcard' && (
           <Button
             type="button"

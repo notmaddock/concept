@@ -30,7 +30,8 @@ function noteImport(inline: boolean): DOMConversionMap {
 
 export abstract class NoteNode extends DecoratorNode<JSX.Element> {
   getNote(): Note | null {
-    return $getState(this, noteState)
+    const note = $getState(this, noteState)
+    return note && inlineNote(note) === this.isInline() ? note : null
   }
 
   setNote(note: Note) {

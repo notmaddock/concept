@@ -83,9 +83,8 @@ ${notesCss}
    * Export class policy: the exported document is standalone and its CSP is
    * `default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so app
    * theme classes cannot resolve. Keep only classes that carry exported
-   * meaning: Prism's `token` and `language-*` markers. KaTeX/Mermaid classes
-   * should be added to this allowlist with their inline styles when those
-   * exporters land. Everything else is stripped.
+   * meaning: Prism's `token` and `language-*` markers. Equations and diagrams
+   * are embedded separately as MathML and SVG images.
    */
   output.body.querySelectorAll('[class]').forEach((element) => {
     const isToken = element.classList.contains('token')
