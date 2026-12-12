@@ -24,14 +24,17 @@ import { toast } from 'sonner'
 import { useDocumentMedia } from '../media/document-media-context'
 import { $createImageNode, $isImageNode } from '../nodes/ImageNode'
 import { prepareImages } from './ingestion'
-import { captureImageBookmark, restoreImageBookmark } from './bookmark'
-import type { ImageBookmark } from './bookmark'
+import {
+  captureSelectionBookmark,
+  restoreSelectionBookmark,
+} from '../utils/bookmark'
+import type { SelectionBookmark } from '../utils/bookmark'
 import {
   INSERT_IMAGE_COMMAND,
   INSERT_IMAGE_FILES_COMMAND,
   REPLACE_IMAGE_COMMAND,
 } from './commands'
-import { $insertImageBlocks } from './insert-blocks'
+import { $insertBlocks } from '../utils/insert-blocks'
 import { updateDocumentEdit } from '../document-edit'
 import { hasImageDrop, imageDropRange } from './drop'
 
@@ -40,7 +43,7 @@ export function ImagePlugin() {
   const media = useDocumentMedia()
   const input = useRef<HTMLInputElement>(null)
   const pending = useRef<{
-    bookmark: ImageBookmark | null
+    bookmark: SelectionBookmark | null
     replacement?: NodeKey
   }>(null)
 
@@ -83,9 +86,9 @@ export function ImagePlugin() {
                     })
                   } else {
                     if (!target.bookmark)
-                      throw new Error('Choose a text position for the image.')
-                    restoreImageBookmark(target.bookmark)
-                    $insertImageBlocks(
+                      throw new Error('Choose a text position for this block.')
+                    restoreSelectionBookmark(target.bookmark)
+                    $insertBlocks(
                       images.map((image, index) =>
                         $createImageNode({
                           assetId: descriptors[index].id,
@@ -132,9 +135,9 @@ export function ImagePlugin() {
         INSERT_IMAGE_COMMAND,
         () => {
           if (!session.canEdit() || !editor.isEditable()) return false
-          pending.current = { bookmark: captureImageBookmark(editor) }
+          pending.current = { bookmark: captureSelectionBookmark(editor) }
           if (!pending.current.bookmark) {
-            toast.error('Choose a text position for the image.')
+            toast.error('Choose a text position for this block.')
             return true
           }
           input.current?.click()
@@ -156,7 +159,7 @@ export function ImagePlugin() {
         INSERT_IMAGE_FILES_COMMAND,
         (files) => {
           if (!session.canEdit() || !editor.isEditable()) return false
-          const bookmark = captureImageBookmark(editor)
+          const bookmark = captureSelectionBookmark(editor)
           void ingest(files, { bookmark })
           return true
         },
@@ -199,7 +202,7 @@ export function ImagePlugin() {
             ? imageDropRange(owner, event.clientX, event.clientY)
             : null
           if (!range) {
-            toast.error('Choose a text position for the image.')
+            toast.error('Choose a text position for this block.')
             return true
           }
           const node = $getNearestNodeFromDOMNode(range.startContainer)
