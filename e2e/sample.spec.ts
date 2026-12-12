@@ -79,6 +79,9 @@ test('reopens a local sample, follows the checklist and fits a phone viewport', 
   await expect(dialog).toBeHidden()
   await page.reload()
   await verifySample(page)
+  await expect(
+    editor.getByRole('heading', { name: 'The four-second signal' }),
+  ).toBeInViewport()
   await page.setViewportSize({ width: 390, height: 844 })
   await editor.getByText('Reveal the second signal').click()
   await expect(editor.getByText(/Nine small cycles/)).toBeVisible()
@@ -212,4 +215,22 @@ test('exports standalone HTML and readable Markdown', async ({
     'Why repeat the fan test?',
   ])
     expect(markdown).toContain(text)
+})
+
+test('prints a light page with readable table headers, figures and unfolded answers', async ({
+  page,
+}) => {
+  const editor = content(page)
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+  await page.emulateMedia({ media: 'print' })
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
+  await expect(editor.getByRole('columnheader').first()).toHaveCSS(
+    'background-color',
+    'rgb(242, 239, 232)',
+  )
+  await expect(editor.locator('img[data-sketch]')).toHaveCSS('filter', 'none')
+  await expect(
+    editor.getByText('Four seconds. Three cycles fit into twelve seconds.'),
+  ).toBeVisible()
+  await expect(editor.getByRole('button', { name: 'Listen' })).toHaveCount(0)
 })

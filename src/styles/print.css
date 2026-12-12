@@ -1,5 +1,7 @@
 @media print {
   @page {
+    background-color: white;
+
     @top-left-corner {
       content: '';
     }
@@ -83,7 +85,12 @@
     transform: none !important;
   }
 
+  html:has([data-document-content]) {
+    color-scheme: light !important;
+  }
+
   [data-document-content] {
+    --muted: #f2efe8;
     caret-color: transparent;
     font-size: 12pt;
     line-height: 1.5;
