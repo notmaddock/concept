@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Input } from '#/components/ui/input'
 import { calculate, formatNumber } from './expression'
+import { Listen } from './Listen'
 import { frame, plotCurve } from './plot'
 import type { NumberNote, Plot } from '../note'
 
@@ -82,7 +83,7 @@ function Curve({ note, preview }: { note: Plot; preview: boolean }) {
         </p>
       )}
       {!preview && (
-        <div className="mt-2 flex flex-wrap gap-x-6 font-mono text-sm">
+        <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-1 font-mono text-sm">
           <label className="flex min-w-32 flex-1 items-center gap-3 print:hidden">
             x
             <Input
@@ -116,6 +117,10 @@ function Curve({ note, preview }: { note: Plot; preview: boolean }) {
               />
             </label>
           )}
+          <Listen
+            key={[note.formula, note.xmin, note.xmax, parameter].join(':')}
+            curve={curve}
+          />
         </div>
       )}
     </>

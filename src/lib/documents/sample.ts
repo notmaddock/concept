@@ -92,7 +92,7 @@ function $populateSample() {
     ),
     $paragraph(
       $createTextNode('Try it. ').toggleFormat('bold'),
-      'Trace the wave with x. Move a to zero to remove the main signal. What’s left?',
+      'Trace the wave with x. Press Listen, then move a to zero and listen again. What’s left?',
     ),
     $createNoteNode({
       kind: 'plot',
@@ -106,7 +106,7 @@ function $populateSample() {
     $createNoteNode({
       kind: 'details',
       title: 'Reveal the second signal',
-      body: 'Nine small cycles in twelve seconds. The second wave runs three times as fast as the first. Slide a back to 2 to see them together.',
+      body: 'Nine small cycles in twelve seconds. Listen loops the entire graph 100 times per second, so you hear a 900 Hz tone. Slide a back to 2 to bring back the lower 300 Hz tone.',
     }),
     $createHorizontalRuleNode(),
     $createTableOfContentsNode(),
