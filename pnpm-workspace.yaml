@@ -1,5 +1,8 @@
 overrides:
   postcss-selector-parser@6.0.10: 6.1.5
+  # Cloudflare's local tooling pins older ws releases.
+  ws@8.21.0: 8.23.1
+  ws@8.22.0: 8.23.1
 
 allowBuilds:
   core-js: true
