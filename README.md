@@ -9,6 +9,7 @@ Concept is pre-alpha: the document format may change before 1.0, so export copie
 ## Contents
 
 - [What you can do](#what-you-can-do)
+- [Try the interactive notebook](#try-the-interactive-notebook)
 - [Core ideas](#core-ideas)
 - [Architecture](#architecture)
 - [Getting started](#getting-started)
@@ -34,6 +35,27 @@ Concept is pre-alpha: the document format may change before 1.0, so export copie
 
 The native `.concept` format is a versioned ZIP package: a manifest, a Yjs update, and content-addressed binary assets. Legacy single-update `.concept` files remain readable.
 
+## Try the interactive notebook
+
+Choose **Help → Create sample document** to make a local copy of **Signal Station 07**. Trace a mysterious pulse, listen to the plotted signal, edit the equipment sketch and check your theory against four simulated observations. Each copy starts fresh and works without a Drive account.
+
+Use **Insert** or type `/` in the editor. Click an inline label or use the pencil on a block to edit it. In a dialog, Ctrl/Cmd+Enter saves and Escape cancels.
+
+| Try                             | What you can do                                                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/status`, `/date`, `/progress` | Add a colored label, a calendar date or a percentage. **Follow document checklist** counts completed tasks throughout the document.               |
+| `/callout`                      | Choose Note, Tip, Important, Warning or Caution. Shift+Enter adds a line. Enter continues in a paragraph.                                         |
+| `/details`, `/flashcard`        | Fold a passage or write a question and answer. **Tools → Study cards** collects the deck, shuffles it on request and lets you retry missed cards. |
+| `/equation`, `/inline equation` | Preview LaTeX using KaTeX with locally bundled fonts.                                                                                             |
+| `/mermaid`                      | Edit a flowchart, sequence, state, class, entity relationship or XY diagram. Unsupported syntax can fall back to source text.                     |
+| `/sketch`                       | Draw freehand, lines, arrows, rectangles and ellipses. Move or erase individual strokes, toggle the grid and add alt text.                        |
+| `/calc`                         | Write one expression per line. Assign a value with `hours = 3` and refer to it later with `180 / hours`.                                          |
+| `/plot`                         | Try `a * sin(x)`, set the axis ranges and trace the curve. **Listen** loops the x range 100 times a second for two seconds.                       |
+
+Calculations and plots support `+ - * / ^`, parentheses, `pi`, `e`, and functions such as `sin`, `cos`, `sqrt`, `abs`, `ln` and `log` (base 10). Angles use radians. Expand a plot, diagram or sketch to zoom or download a PNG. Exploring a slider, revealing answers and studying stay local to the viewer. To share a new starting value for `a`, edit the plot and save it.
+
+**File → Download** saves the editable `.concept` file. HTML embeds MathML and SVG images with enough information to restore the blocks in Concept. Markdown preserves GitHub-style callouts, dollar-delimited equations and fenced Mermaid source. It flattens the other interactive blocks to text, including sketch descriptions. Printing reveals folded content and answers.
+
 ## Core ideas
 
 **Low cost per user.** Concept aims to make the cost of serving each user as low as practical. Editing and local persistence happen in the browser; document content is stored in the user's browser and, optionally, their Google Drive. Cloudflare Workers handle the application and authentication and relay live collaboration traffic through a Durable Object, but they never store or acknowledge document edits — Drive remains the only durable store.
@@ -44,7 +66,7 @@ The native `.concept` format is a versioned ZIP package: a manifest, a Yjs updat
 
 **Merge changes, don't overwrite them.** Documents use Yjs conflict-free replicated data types (CRDTs). Drive uploads use conditional requests: if the remote file has changed, Concept downloads its state, merges it with local changes, and retries. Open Drive documents can also join a live collaboration channel that relays Yjs updates and presence; if that channel is unavailable or turned off, Drive reconciliation alone keeps copies consistent.
 
-**Documents can grow beyond text.** Documents already embed images. Further dynamic blocks such as Mermaid diagrams, Excalidraw drawings, and YouTube embeds are directions for the project, not features available in this checkout.
+**Documents can grow beyond text.** Concept stores the source for diagrams, equations, sketches and plots alongside the text. The browser renders them locally without sending their contents to a rendering service.
 
 ## Architecture
 
