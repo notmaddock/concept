@@ -194,3 +194,7 @@ li.editor-checklist-item-checked:not([role='checkbox'])::after {
 .token.url {
   text-decoration: underline;
 }
+
+[data-document-content] :is(h1, h2, h3, h4, h5, h6)[id] {
+  scroll-margin-block-start: 1.5rem;
+}
