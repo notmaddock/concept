@@ -149,7 +149,7 @@ figure[data-note-kind] summary {
       [data-document-theme='space'],
       [data-document-theme='dusk']
     )
-    :is(img[data-diagram], img[data-plot]) {
+    :is(img[data-diagram], img[data-plot], img[data-sketch]) {
     filter: invert(1) hue-rotate(180deg);
   }
 }
@@ -158,6 +158,11 @@ figure[data-note-kind] summary {
   [data-note-kind='inline-equation'] {
     overflow: visible;
   }
+}
+img[data-sketch] {
+  display: block;
+  width: 100%;
+  border-radius: 0.85rem;
 }
 [data-plot-legend],
 [data-calculations] > div {

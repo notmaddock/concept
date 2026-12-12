@@ -22,8 +22,10 @@ async function verifySample(page: Page) {
     'Night shift',
   )
   await expect(editor.locator('.katex')).toHaveCount(2)
-  const images = editor.locator('img[data-diagram],img[data-plot]')
-  await expect(images).toHaveCount(3, { timeout: 15_000 })
+  const images = editor.locator(
+    'img[data-diagram],img[data-plot],img[data-sketch]',
+  )
+  await expect(images).toHaveCount(4, { timeout: 15_000 })
   await expect
     .poll(() =>
       images.evaluateAll((elements) =>
@@ -113,7 +115,7 @@ for (const format of ['concept', 'html'] as const) {
     if (!native) {
       const html = buffer.toString()
       expect(html.match(/<math /g)).toHaveLength(2)
-      expect(html.match(/src="data:image\/svg\+xml/g)).toHaveLength(3)
+      expect(html.match(/src="data:image\/svg\+xml/g)).toHaveLength(4)
       expect(html).not.toContain('<script')
     }
     await menu(page, 'File').click()

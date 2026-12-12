@@ -1,3 +1,4 @@
+import { sketchSchema } from './sketch/sketch'
 import { numberText } from './numbers/number-export'
 import { z } from 'zod'
 
@@ -18,6 +19,7 @@ const fold = {
 const limit = z.number().min(-1e6).max(1e6)
 const equationSource = z.string().trim().min(1).max(2000)
 export const noteSchema = z.discriminatedUnion('kind', [
+  sketchSchema,
   z.object({
     kind: z.literal('status'),
     label: z.string().trim().min(1).max(60),
@@ -77,6 +79,10 @@ export function inlineNote(note: Note) {
 
 export function noteText(note: Note): string {
   switch (note.kind) {
+    case 'sketch':
+      return note.description
+        ? '[Sketch: ' + note.description + ']'
+        : '[Sketch]'
     case 'plot':
     case 'calculation':
       return numberText(note)
@@ -108,6 +114,8 @@ export function parseNote(input: unknown): Note | null {
 
 export function initialNote(kind: NoteKind, selection: string): Note {
   switch (kind) {
+    case 'sketch':
+      return { kind, strokes: [], description: selection, grid: true }
     case 'plot':
       return {
         kind,

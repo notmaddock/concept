@@ -58,6 +58,7 @@ export const blockNoteMarkdown: MultilineElementTransformer = {
   export(node) {
     if (!(node instanceof BlockNoteNode)) return null
     const note = node.getNote()
+    if (note?.kind === 'sketch') return escape(node.getTextContent())
     if (note?.kind === 'calculation' || note?.kind === 'plot')
       return node
         .getTextContent()

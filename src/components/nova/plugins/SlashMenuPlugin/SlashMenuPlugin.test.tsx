@@ -176,6 +176,7 @@ it.each([true, false])(
       'Function plot',
       'Calculation',
       'Mermaid diagram',
+      'Sketch',
       'Collapsible section',
       'Flashcard',
       'Note callout',

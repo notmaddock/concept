@@ -246,3 +246,60 @@ test('traces a graph locally and calculates named values', async ({ page }) => {
   await expect(page.getByText('Line 1: Result is undefined.')).toBeVisible()
   await expect(dialog).toBeVisible()
 })
+
+test('draws, moves, erases and restores editable strokes', async ({ page }) => {
+  const editor = content(page)
+  const dialog = page.getByRole('dialog')
+  await slash(page, 'draw', 'Sketch')
+  const board = dialog.getByRole('img', { name: 'Drawing canvas' })
+  await expect(board).toBeVisible()
+  await expect(
+    dialog.getByRole('button', { name: 'Undo stroke' }),
+  ).toBeDisabled()
+  await dialog.getByLabel('Alt text').fill('A signal receiver')
+  const box = (await board.boundingBox())!
+  async function drag(x: number, y: number, endX: number, endY: number) {
+    await page.mouse.move(box.x + x * box.width, box.y + y * box.height)
+    await page.mouse.down()
+    await page.mouse.move(box.x + endX * box.width, box.y + endY * box.height, {
+      steps: 10,
+    })
+    await page.mouse.up()
+  }
+  const paths = board.locator('path[pointer-events=none]')
+  const choose = (name: string) =>
+    dialog.getByRole('button', { name, exact: true }).click()
+  await choose('Rectangle')
+  await drag(0.25, 0.25, 0.75, 0.75)
+  await expect(paths).toHaveCount(1)
+  const first = await paths.first().getAttribute('d')
+  await choose('Move stroke')
+  await drag(0.25, 0.5, 0.15, 0.5)
+  await expect(paths.first()).not.toHaveAttribute('d', first!)
+  await choose('Pen')
+  await choose('Teal')
+  await drag(0.3, 0.45, 0.5, 0.55)
+  await expect(paths).toHaveCount(2)
+  await choose('Erase stroke')
+  await board.click({ position: { x: 0.4 * box.width, y: 0.5 * box.height } })
+  await expect(paths).toHaveCount(1)
+  await choose('Undo stroke')
+  await expect(paths).toHaveCount(2)
+  await choose('Redo stroke')
+  await expect(paths).toHaveCount(1)
+  await choose('Undo stroke')
+  await submit(page)
+  const image = editor.getByRole('img', { name: 'A signal receiver' })
+  await expect(image).toBeVisible()
+  await checkFigure(page, 'Sketch')
+  await expect(
+    page.getByRole('button', { name: 'All changes saved locally' }),
+  ).toBeVisible()
+  await page.reload()
+  await expect(image).toBeVisible({ timeout: 15000 })
+  await editor.getByRole('button', { name: 'Edit sketch' }).click()
+  await expect(paths).toHaveCount(2)
+  await expect(dialog.getByLabel('Alt text')).toHaveValue('A signal receiver')
+  await submit(page, 'Remove')
+  await expect(image).toHaveCount(0)
+})

@@ -1,3 +1,4 @@
+import { sketchImage } from './sketch/sketch'
 import { exportNumbers } from './numbers/number-export'
 import { inlineNote, noteText, parseNote } from './note'
 import type { Note } from './note'
@@ -19,7 +20,13 @@ export function exportNote(document: Document, note: Note) {
   if ('color' in note) element.dataset.noteColor = note.color
   if (note.kind === 'calculation' || note.kind === 'plot')
     exportNumbers(element, note)
-  else if ('source' in note) {
+  else if (note.kind === 'sketch') {
+    const image = document.createElement('img')
+    image.dataset.sketch = ''
+    image.src = sketchImage(note)
+    image.alt = note.description || 'Sketch'
+    element.append(image)
+  } else if ('source' in note) {
     const code = document.createElement(
       note.kind === 'inline-equation' ? 'code' : 'pre',
     )

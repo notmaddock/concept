@@ -48,11 +48,13 @@ export default function NoteDialog({
       <DialogContent
         finalFocus={false}
         className={
-          'source' in note ||
-          note.kind === 'plot' ||
-          note.kind === 'calculation'
-            ? 'max-h-[90dvh] overflow-y-auto sm:max-w-xl'
-            : 'max-h-[90dvh] overflow-y-auto'
+          note.kind === 'sketch'
+            ? 'max-h-[94dvh] gap-3 overflow-y-auto p-4 sm:max-w-3xl'
+            : 'source' in note ||
+                note.kind === 'plot' ||
+                note.kind === 'calculation'
+              ? 'max-h-[90dvh] overflow-y-auto sm:max-w-xl'
+              : 'max-h-[90dvh] overflow-y-auto'
         }
       >
         <DialogHeader>
@@ -69,9 +71,11 @@ export default function NoteDialog({
             const result = parseNote(note)
             if (!result) {
               toast.error(
-                note.kind === 'progress'
-                  ? 'Enter a whole percentage from 0 to 100.'
-                  : 'Complete all fields before saving.',
+                note.kind === 'sketch'
+                  ? 'Draw something before saving.'
+                  : note.kind === 'progress'
+                    ? 'Enter a whole percentage from 0 to 100.'
+                    : 'Complete all fields before saving.',
               )
               return
             }

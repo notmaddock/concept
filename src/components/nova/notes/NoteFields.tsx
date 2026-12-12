@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { NumberFields } from './numbers/NumberFields'
 import { TechnicalFields } from './technical/TechnicalFields'
 import { CheckIcon } from 'lucide-react'
@@ -10,6 +11,8 @@ import { Input } from '#/components/ui/input'
 import { colors, dateFormats } from './note'
 import type { Note } from './note'
 import { InlineLabel } from './NoteView'
+
+const SketchFields = lazy(() => import('./sketch/SketchFields'))
 
 function ColorPicker({
   value,
@@ -49,6 +52,12 @@ export function NoteFields({
   const automatic = note.kind === 'progress' && note.checklist
   const percent = useChecklistProgress(Boolean(automatic))
   switch (note.kind) {
+    case 'sketch':
+      return (
+        <Suspense fallback={null}>
+          <SketchFields note={note} change={change} />
+        </Suspense>
+      )
     case 'plot':
     case 'calculation':
       return <NumberFields note={note} change={change} />

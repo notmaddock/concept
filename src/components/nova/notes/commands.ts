@@ -11,6 +11,7 @@ import {
   ListCollapseIcon,
   LayersIcon,
   TagIcon,
+  PenToolIcon,
 } from 'lucide-react'
 import type { NoteKind } from './note'
 
@@ -60,6 +61,11 @@ export const noteOptions = {
     label: 'Mermaid diagram',
     icon: NetworkIcon,
     keywords: ['flowchart', 'graph', 'sequence', 'uml', 'xy chart'],
+  },
+  sketch: {
+    label: 'Sketch',
+    icon: PenToolIcon,
+    keywords: ['drawing', 'pen', 'whiteboard', 'doodle', 'draw', 'canvas'],
   },
   details: {
     label: 'Collapsible section',

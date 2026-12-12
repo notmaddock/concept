@@ -24,6 +24,7 @@ import { $createCalloutNode } from '#/components/nova/callouts/CalloutNode'
 import type { CalloutType } from '#/components/nova/callouts/CalloutNode'
 import { $setDocumentTheme } from './document-theme'
 import { buildSnapshot } from './import'
+import { equipmentSketch } from './sample-sketch'
 import { importConcept } from './concept-file'
 
 export const sampleName = 'Signal Station 07'
@@ -135,6 +136,11 @@ function $populateSample() {
     $section('02   Find the source'),
     $paragraph(
       'The antenna test gave us a new suspect. A desk fan was plugged into the same power strip as the receiver.',
+    ),
+    $createNoteNode(equipmentSketch()),
+    $paragraph(
+      $createTextNode('Field sketch. ').toggleFormat('italic'),
+      'Use the pencil to move a stroke, erase an arrow or draw a second power supply.',
     ),
     $createNoteNode({
       kind: 'diagram',

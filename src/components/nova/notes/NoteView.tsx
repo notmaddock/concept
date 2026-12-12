@@ -12,6 +12,7 @@ import {
 import { lazy, Suspense, useId, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '#/components/ui/button'
+import { sketchImage } from './sketch/sketch'
 import { useChecklistProgress } from './checklist'
 import { noteOptions, OPEN_NOTE_COMMAND, STUDY_CARDS_COMMAND } from './commands'
 import { inlineNote, noteText } from './note'
@@ -95,7 +96,9 @@ function ExpandFigure({ nodeKey, title }: { nodeKey: NodeKey; title: string }) {
   function expand() {
     const image = editor
       .getElementByKey(nodeKey)
-      ?.querySelector<HTMLImageElement>('img[data-diagram],img[data-plot]')
+      ?.querySelector<HTMLImageElement>(
+        'img[data-diagram],img[data-plot],img[data-sketch]',
+      )
     if (!image) {
       toast.error('Wait for the figure to render or check its source.')
       return
@@ -192,7 +195,9 @@ export function NoteView({
         data-note-tools=""
         className="absolute end-1 top-1 z-1 flex items-center gap-1 rounded-lg bg-popover text-popover-foreground opacity-0 shadow-sm transition-opacity group-hover/note:opacity-100 focus-within:opacity-100 max-sm:opacity-100 pointer-coarse:opacity-100 print:hidden"
       >
-        {(note.kind === 'plot' || note.kind === 'diagram') && (
+        {(note.kind === 'plot' ||
+          note.kind === 'diagram' ||
+          note.kind === 'sketch') && (
           <ExpandFigure
             nodeKey={nodeKey}
             title={noteOptions[note.kind].label}
@@ -227,6 +232,12 @@ export function NoteView({
       </div>
       {'source' in note ? (
         preview
+      ) : note.kind === 'sketch' ? (
+        <img
+          data-sketch=""
+          alt={note.description || 'Sketch'}
+          src={sketchImage(note)}
+        />
       ) : note.kind === 'plot' || note.kind === 'calculation' ? (
         <Suspense fallback={<code>{noteText(note)}</code>}>
           <NumberView note={note} />
