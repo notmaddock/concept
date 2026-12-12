@@ -1,8 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-const content = (page: Page) =>
-  page.getByRole('textbox', { name: 'Document content' })
+import { content, openWorkspace } from './editor-fixture'
 
 async function slash(page: Page, query: string, label: string) {
   await page.keyboard.type('/' + query)
@@ -10,16 +9,7 @@ async function slash(page: Page, query: string, label: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  page.setDefaultTimeout(12_000)
-  await page.goto('/')
-  const welcome = page.getByRole('alertdialog', { name: 'Welcome to Concept!' })
-  const create = page.getByRole('button', { name: 'New document' }).first()
-  await expect(welcome.or(create)).toBeVisible({ timeout: 30_000 })
-  if (await welcome.isVisible()) {
-    await welcome.getByRole('checkbox').click()
-    await welcome.getByRole('button', { name: 'Acknowledge' }).click()
-    await expect(welcome).toBeHidden()
-  }
+  const create = await openWorkspace(page)
   await create.click()
   await expect(content(page)).toBeVisible({ timeout: 30_000 })
   await content(page).click()

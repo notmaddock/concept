@@ -174,6 +174,14 @@ function useWorkspaceState(id?: string) {
     () => libraryRef.current.createDocument(),
     [],
   )
+  const createSampleDocument = useCallback(
+    () =>
+      libraryRef.current.createDocument(async () => {
+        const { createSample } = await import('#/lib/documents/sample')
+        return createSample()
+      }),
+    [],
+  )
   const renameDocument = useCallback(
     (name: string) => libraryRef.current.renameDocument(name),
     [],
@@ -413,6 +421,7 @@ function useWorkspaceState(id?: string) {
       error: library.error,
       creating: library.creating,
       createDocument,
+      createSampleDocument,
       renameDocument,
       renameDocumentById,
       deleteDocument,
@@ -463,6 +472,7 @@ function useWorkspaceState(id?: string) {
       library.error,
       library.creating,
       createDocument,
+      createSampleDocument,
       renameDocument,
       renameDocumentById,
       deleteDocument,

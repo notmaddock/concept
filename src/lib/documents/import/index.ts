@@ -139,13 +139,21 @@ export async function convertImport(file: File, format: ImportFormat) {
 
   const name = file.name.replace(/\.[^.]+$/, '').trim() || 'Untitled document'
   const convert = await converters[format]()
+  return buildSnapshot(name, (editor) => convert(content, editor), assets)
+}
+
+export async function buildSnapshot(
+  name: string,
+  populate: (editor: LexicalEditor) => MarkdownWarning[] | void,
+  assets: AssetRecord[] = [],
+) {
   const session = createHeadlessImportSession()
   try {
     let warnings: MarkdownWarning[] = []
     session.editor.update(
       () => {
         $getRoot().clear()
-        warnings = convert(content, session.editor) ?? []
+        warnings = populate(session.editor) ?? []
         if ($getRoot().isEmpty()) $getRoot().append($createParagraphNode())
       },
       { discrete: true },

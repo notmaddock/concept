@@ -1,0 +1,147 @@
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { content, openWorkspace } from './editor-fixture'
+
+const menu = (page: Page, name: string) =>
+  page.getByRole('menuitem', { name, exact: true })
+
+async function verifySample(page: Page) {
+  const editor = content(page)
+  await expect(
+    editor.getByRole('heading', { name: 'The four-second signal' }),
+  ).toBeVisible({ timeout: 20_000 })
+  await expect(editor.getByRole('note')).toHaveCount(5)
+  await expect(editor.locator('[data-note-kind=flashcard]')).toHaveCount(3)
+  await expect(editor.locator('[data-note-kind=details]')).toHaveCount(2)
+  await expect(
+    editor.locator('[data-note-kind=calculation] dd').last(),
+  ).toHaveText('4')
+  await expect(editor.locator('progress')).toHaveJSProperty('value', 75)
+  await expect(editor.locator('time')).toHaveAttribute('datetime', '2026-12-12')
+  await expect(editor.locator('[data-note-kind=status]')).toHaveText(
+    'Night shift',
+  )
+  await expect(editor.locator('.katex')).toHaveCount(2)
+  const images = editor.locator('img[data-diagram],img[data-plot]')
+  await expect(images).toHaveCount(3, { timeout: 15_000 })
+  await expect
+    .poll(() =>
+      images.evaluateAll((elements) =>
+        elements.every(
+          (image) => (image as HTMLImageElement).naturalWidth > 50,
+        ),
+      ),
+    )
+    .toBe(true)
+  await expect(
+    page.getByRole('button', { name: 'All changes saved locally' }),
+  ).toBeVisible()
+}
+
+test.beforeEach(async ({ page }) => {
+  await openWorkspace(page)
+  await menu(page, 'Help').click()
+  await menu(page, 'Create sample document').click()
+  await verifySample(page)
+  await expect(
+    content(page).getByRole('heading', { name: 'The four-second signal' }),
+  ).toBeInViewport()
+})
+
+test('reopens a local sample, follows the checklist and fits a phone viewport', async ({
+  page,
+}) => {
+  const editor = content(page)
+  const task = editor.getByRole('checkbox', {
+    name: 'Test a separate power supply',
+  })
+  const progress = editor.locator('[data-note-kind=progress]')
+  await expect(editor.locator('[data-plot-legend] output')).toHaveText(
+    'x = 6   y = 0',
+  )
+  await task.click({ position: { x: 6, y: 10 } })
+  await expect(task).toBeChecked()
+  await expect(progress).toHaveText('100%')
+  await page.keyboard.press('Control+z')
+  await expect(progress).toHaveText('75%')
+  await progress.click()
+  const dialog = page.getByRole('dialog')
+  const toggle = dialog.getByRole('switch', {
+    name: 'Follow document checklist',
+  })
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(dialog.getByLabel('Percentage')).toHaveValue('75')
+  await toggle.click()
+  await dialog.getByText('Save', { exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await page.reload()
+  await verifySample(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await editor.getByText('Reveal the second signal').click()
+  await expect(editor.getByText(/Nine small cycles/)).toBeVisible()
+  await expect
+    .poll(() => editor.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeLessThanOrEqual(1)
+  await editor.getByRole('button', { name: 'Expand function plot' }).click()
+  await dialog.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(dialog.getByText('150%')).toBeVisible()
+})
+
+async function download(page: Page, label: string, extension: string) {
+  await menu(page, 'File').click()
+  if (label !== 'Download') await menu(page, 'Export as...').hover()
+  const pending = page.waitForEvent('download')
+  await menu(page, label).click()
+  const file = await pending
+  expect(file.suggestedFilename()).toBe('Signal Station 07.' + extension)
+  const stream = await file.createReadStream()
+  const chunks: Buffer[] = []
+  for await (const chunk of stream) chunks.push(chunk)
+  return Buffer.concat(chunks)
+}
+
+for (const format of ['concept', 'html'] as const) {
+  test('round trips the whole sample through ' + format, async ({ page }) => {
+    const original = page.url()
+    const native = format === 'concept'
+    const buffer = await download(
+      page,
+      native ? 'Download' : 'HTML (.html)',
+      format,
+    )
+    if (!native) {
+      const html = buffer.toString()
+      expect(html.match(/<math /g)).toHaveLength(2)
+      expect(html.match(/src="data:image\/svg\+xml/g)).toHaveLength(3)
+      expect(html).not.toContain('<script')
+    }
+    await menu(page, 'File').click()
+    if (native) {
+      await menu(page, 'Open').click()
+      await page.getByRole('button', { name: /This device/ }).click()
+    } else {
+      await menu(page, 'Import from…').hover()
+      await menu(page, 'HTML').click()
+    }
+    const dialog = page.getByRole('dialog')
+    await dialog.locator('input[type=file]').setInputFiles({
+      name: 'Sample.' + format,
+      mimeType: native ? 'application/octet-stream' : 'text/html',
+      buffer,
+    })
+    await dialog.getByLabel('Document name').fill('Reopened')
+    await dialog
+      .getByRole('button', {
+        name: native ? 'Open document' : 'Import document',
+        exact: true,
+      })
+      .click()
+    await expect(dialog).toBeHidden()
+    await expect(page).not.toHaveURL(original)
+    await expect(
+      page.getByRole('textbox', { name: 'Document name' }),
+    ).toHaveValue('Reopened')
+    await verifySample(page)
+  })
+}

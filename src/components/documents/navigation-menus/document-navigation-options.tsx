@@ -119,6 +119,7 @@ type NavigationContext = {
   onWordCount: () => void
   onFind: () => void
   onCreate: () => Promise<void>
+  onCreateSample: () => Promise<void>
   creating: boolean
   theme: ReturnType<typeof useTheme>['theme']
   setTheme: ReturnType<typeof useTheme>['setTheme']
@@ -569,6 +570,15 @@ export const documentNavigation: MenuDefinition[] = [
     label: 'Help',
     items: [
       {
+        id: 'create-sample',
+        label: 'Create sample document',
+        icon: FileTextIcon,
+        keywords: ['showcase', 'example', 'tour', 'notebook', 'signal'],
+        focusAfterSelect: 'action',
+        onSelect: (context) => context.onCreateSample(),
+        disabled: (context) => context.creating,
+      },
+      {
         id: 'keyboard-shortcuts',
         label: 'Keyboard shortcuts',
         keywords: ['keyboard', 'hotkeys', 'key bindings', 'help'],
@@ -723,6 +733,7 @@ export function useDocumentNavigationOptions(
       if (workspace.editorRef.current === editor) workspace.focusEditor()
     },
     onCreate: workspace.createDocument,
+    onCreateSample: workspace.createSampleDocument,
     documentTheme,
     setDocumentTheme: (id) =>
       selectDocumentTheme(workspace.editorRef.current, id, readOnly),
@@ -752,6 +763,7 @@ export function useDocumentNavigationOptions(
         (context.enabled === false &&
           ![
             'new-document',
+            'create-sample',
             'open',
             'open-drive',
             'whats-new',
