@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  $copyBlockProperties,
   $getParagraphStyle,
   $setParagraphStyle,
 } from '#/components/nova/paragraph-format'
@@ -31,7 +32,6 @@ import {
 } from '@lexical/rich-text'
 import type { HeadingTagType } from '@lexical/rich-text'
 import {
-  $copyBlockFormatIndent,
   $getSelectionStyleValueForProperty,
   $patchStyleText,
   $setBlocksType,
@@ -87,11 +87,7 @@ export function $applyFormatAction(action: FormatAction) {
           : action.value === 'quote'
             ? $createQuoteNode()
             : $createHeadingNode(action.value as HeadingTagType),
-      (previous, next) => {
-        $copyBlockFormatIndent(previous, next)
-        next.setDirection(previous.getDirection())
-        $setParagraphStyle(next, $getParagraphStyle(previous))
-      },
+      $copyBlockProperties,
     )
   else if (action.kind === 'direction')
     $blocks(selection).forEach((node) => node.setDirection(action.value))

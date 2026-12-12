@@ -31,6 +31,7 @@ import { INSERT_IMAGE_COMMAND } from '../../images/commands'
 import { $insertCodeBlock } from '../CodePlugin/commands'
 import { OPEN_INSERT_TABLE_DIALOG_COMMAND } from '../../tables/commands'
 import { INSERT_TABLE_OF_CONTENTS_COMMAND } from '../../outline/commands'
+import { $copyBlockProperties } from '../../paragraph-format'
 import { SET_COLUMN_LAYOUT_COMMAND } from '../../columns/commands'
 
 interface BlockOptionConfig {
@@ -95,7 +96,11 @@ export function getBlockOptions(
         editor.update(() => {
           const selection = $getSelection()
           if ($isRangeSelection(selection)) {
-            $setBlocksType(selection, () => $createHeadingNode('h1'))
+            $setBlocksType(
+              selection,
+              () => $createHeadingNode('h1'),
+              $copyBlockProperties,
+            )
           }
         }),
     }),
@@ -108,7 +113,11 @@ export function getBlockOptions(
         editor.update(() => {
           const selection = $getSelection()
           if ($isRangeSelection(selection)) {
-            $setBlocksType(selection, () => $createHeadingNode('h2'))
+            $setBlocksType(
+              selection,
+              () => $createHeadingNode('h2'),
+              $copyBlockProperties,
+            )
           }
         }),
     }),
@@ -121,7 +130,11 @@ export function getBlockOptions(
         editor.update(() => {
           const selection = $getSelection()
           if ($isRangeSelection(selection)) {
-            $setBlocksType(selection, () => $createHeadingNode('h3'))
+            $setBlocksType(
+              selection,
+              () => $createHeadingNode('h3'),
+              $copyBlockProperties,
+            )
           }
         }),
     }),
