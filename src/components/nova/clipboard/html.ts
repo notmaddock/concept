@@ -41,6 +41,7 @@ export function sanitizedHtml(content: string) {
     ],
     FORBID_ATTR: ['srcset', 'srcdoc', 'poster', 'background'],
   })
+  if (!fragment) throw new Error('Could not read the HTML content.')
   let count = 0
   const visit = (element: Element, depth: number) => {
     const source =
