@@ -93,6 +93,47 @@ test('reopens a local sample, follows the checklist and fits a phone viewport', 
   await expect(dialog.getByText('150%')).toBeVisible()
 })
 
+test('shares edits across tabs, keeps exploration private and protects newer edits', async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await verifySample(other)
+  const editor = content(page)
+  const peer = content(other)
+
+  const slider = editor.getByRole('slider', { name: 'Adjust a' })
+  await slider.press('Home')
+  await expect(slider).toHaveValue('-5')
+  await editor.getByText('What happens when a reaches zero?').click()
+  await expect(editor.getByText(/Only the faster wave/)).toBeVisible()
+  await peer
+    .getByRole('checkbox', { name: 'Test a separate power supply' })
+    .click({ position: { x: 6, y: 10 } })
+  await expect(editor.locator('progress')).toHaveJSProperty('value', 100)
+  await expect(peer.getByRole('slider', { name: 'Adjust a' })).toHaveValue('2')
+  await expect(peer.getByText(/Only the faster wave/)).toBeHidden()
+
+  await editor.getByText('Night shift').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Label', { exact: true }).fill('Local draft')
+  await peer.getByText('Night shift').click()
+  await other.getByLabel('Label', { exact: true }).fill('Day shift')
+  await other.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(
+    page.locator('[contenteditable=true] [data-note-kind=status]'),
+  ).toHaveText('Day shift')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText(/This item changed while/)).toBeVisible()
+  await expect(dialog.getByLabel('Label', { exact: true })).toHaveValue(
+    'Local draft',
+  )
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(editor.getByText('Day shift')).toBeVisible()
+  await other.close()
+})
+
 async function download(page: Page, label: string, extension: string) {
   await menu(page, 'File').click()
   if (label !== 'Download') await menu(page, 'Export as...').hover()
