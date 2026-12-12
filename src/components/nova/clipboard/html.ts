@@ -4,6 +4,7 @@ import {
   imageDataBlob,
   imageTransferLimits,
 } from '#/lib/documents/image-transfer'
+import { readNoteElement } from '../notes/note-html'
 import { prepareImage } from '../images/ingestion'
 
 /*
@@ -104,6 +105,19 @@ export async function prepareHtmlImages(
   signal?: AbortSignal,
   clipboardFiles: readonly File[] = [],
 ) {
+  // A note recreates its preview from source. Do not ingest the exported
+  // SVG as a separate attachment or report a missing external image.
+  for (const figure of document.querySelectorAll<HTMLElement>(
+    'figure[data-concept-note]',
+  )) {
+    const note = readNoteElement(figure)
+    if (
+      note?.kind === 'plot' ||
+      note?.kind === 'sketch' ||
+      note?.kind === 'diagram'
+    )
+      figure.querySelectorAll('img').forEach((image) => image.remove())
+  }
   const elements = [...document.querySelectorAll('img')]
   if (elements.length > imageTransferLimits.assets)
     throw new Error('Too many embedded images.')

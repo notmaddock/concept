@@ -7,7 +7,8 @@ import {
   createEditor,
 } from 'lexical'
 import { serializeExport } from '#/lib/documents/export'
-import { sanitizedHtml } from '../clipboard/html'
+import { exportNote } from './note-html'
+import { prepareHtmlImages, sanitizedHtml } from '../clipboard/html'
 import { convertHtml } from '#/lib/documents/import/html'
 import { documentNodes } from '../node-registry'
 import { $createNoteNode } from './NoteNode'
@@ -146,4 +147,31 @@ it('derives progress from checklist tasks across levels and exports the current 
   expect((await serializeExport(editor, 'Checklist', 'text')).content).toBe(
     '0%',
   )
+})
+
+it('keeps rendered previews out of attachment processing without ignoring unrelated images', async () => {
+  const sketch = exportNote(document, {
+    kind: 'sketch',
+    description: 'A line',
+    grid: false,
+    strokes: [
+      {
+        kind: 'line',
+        ink: 'Ink',
+        width: 4,
+        points: [
+          [0, 0],
+          [100, 100],
+        ],
+      },
+    ],
+  })
+  const clean = sanitizedHtml(sketch.outerHTML)
+  expect(await prepareHtmlImages(clean)).toEqual({ images: [], unsupported: 0 })
+  expect(clean.querySelector('figure')?.dataset.conceptNote).toBeTruthy()
+  const other = sanitizedHtml(
+    '<figure data-concept-note="invalid"><img src="https://example.org/foo" alt="Unknown"></figure>',
+  )
+  expect(await prepareHtmlImages(other)).toEqual({ images: [], unsupported: 1 })
+  expect(other.body.textContent).toContain('Unknown')
 })

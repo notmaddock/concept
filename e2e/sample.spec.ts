@@ -147,3 +147,69 @@ for (const format of ['concept', 'html'] as const) {
     await verifySample(page)
   })
 }
+
+test('copies editable math, drawings and figures across documents', async ({
+  page,
+}) => {
+  const original = page.url()
+  await content(page)
+    .getByRole('heading', { name: 'The four-second signal' })
+    .click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Control+c')
+  await menu(page, 'File').click()
+  await menu(page, 'New document').click()
+  await expect(page).not.toHaveURL(original)
+  await expect(
+    page.getByRole('textbox', { name: 'Document name' }),
+  ).toHaveValue('Untitled document')
+  await content(page).click()
+  await page.keyboard.press('Control+v')
+  await verifySample(page)
+  await expect(
+    page.getByText('External images were pasted as alt text.'),
+  ).toHaveCount(0)
+  await content(page)
+    .getByRole('button', { name: 'Edit equation', exact: true })
+    .click()
+  await expect(page.getByLabel('LaTeX')).toHaveValue(/0\.25/)
+})
+
+test('exports standalone HTML and readable Markdown', async ({
+  page,
+  browser,
+}) => {
+  const html = await download(page, 'HTML (.html)', 'html')
+  const reader = await browser.newContext({ offline: true })
+  try {
+    const standalone = await reader.newPage()
+    const requests: string[] = []
+    standalone.on('request', (request) => requests.push(request.url()))
+    await standalone.setContent(html.toString())
+    await expect(standalone.locator('math')).toHaveCount(2)
+    await expect(standalone.locator('mfrac').first()).toBeVisible()
+    await expect(standalone.locator('details')).toHaveCount(5)
+    const sizes = await standalone
+      .locator('img')
+      .evaluateAll((elements: HTMLImageElement[]) =>
+        elements.map((el) => el.naturalWidth),
+      )
+    expect(sizes).toHaveLength(4)
+    expect(Math.min(...sizes)).toBeGreaterThan(50)
+    expect(requests.filter((url) => /^https?:/.test(url))).toEqual([])
+  } finally {
+    await reader.close()
+  }
+  const markdown = (await download(page, 'Markdown (.md)', 'md')).toString()
+  for (const text of [
+    '> [!TIP]',
+    '> [!CAUTION]',
+    '$T = 4',
+    '$$\nf = ',
+    '```mermaid\nflowchart LR',
+    'frequency = cycles / seconds',
+    'A desk fan and a radio receiver',
+    'Why repeat the fan test?',
+  ])
+    expect(markdown).toContain(text)
+})
