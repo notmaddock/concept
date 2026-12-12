@@ -1,3 +1,4 @@
+import { inputLimit } from './limits'
 import type {
   MultilineElementTransformer,
   TextMatchTransformer,
@@ -40,7 +41,7 @@ export const blockNoteMarkdown: MultilineElementTransformer = {
       source = line.slice(2, -2)
     else {
       if (!diagram && line !== '$$') return null
-      const max = diagram ? 8000 : 2000
+      const max = diagram ? inputLimit.diagram : inputLimit.equation
       let size = 0
       while (++end < lines.length && lines[end].trim() !== marker) {
         size += lines[end].length + 1

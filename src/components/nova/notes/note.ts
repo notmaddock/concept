@@ -1,3 +1,4 @@
+import { inputLimit } from './limits'
 import { sketchSchema } from './sketch/sketch'
 import { numberText } from './numbers/number-export'
 import { z } from 'zod'
@@ -13,16 +14,16 @@ export const colors = [
 export const dateFormats = ['Short', 'Long', 'ISO'] as const
 const fold = {
   title: z.string().trim().min(1).max(240),
-  body: z.string().trim().min(1).max(8000),
+  body: z.string().trim().min(1).max(inputLimit.details),
 }
 
 const limit = z.number().min(-1e6).max(1e6)
-const equationSource = z.string().trim().min(1).max(2000)
+const equationSource = z.string().trim().min(1).max(inputLimit.equation)
 export const noteSchema = z.discriminatedUnion('kind', [
   sketchSchema,
   z.object({
     kind: z.literal('status'),
-    label: z.string().trim().min(1).max(60),
+    label: z.string().trim().min(1).max(inputLimit.status),
     color: z.enum(colors),
   }),
   z.object({
@@ -40,7 +41,7 @@ export const noteSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('details'), ...fold }),
   z.object({
     kind: z.literal('plot'),
-    formula: z.string().trim().min(1).max(200),
+    formula: z.string().trim().min(1).max(inputLimit.plot),
     xmin: limit,
     xmax: limit,
     ymin: limit,
@@ -49,7 +50,7 @@ export const noteSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('calculation'),
-    lines: z.string().trim().min(1).max(3000),
+    lines: z.string().trim().min(1).max(inputLimit.calculation),
   }),
   z.object({ kind: z.literal('equation'), source: equationSource }),
   z.object({
@@ -58,7 +59,7 @@ export const noteSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('diagram'),
-    source: z.string().trim().min(1).max(8000),
+    source: z.string().trim().min(1).max(inputLimit.diagram),
   }),
 ])
 export type Note = z.infer<typeof noteSchema>
@@ -135,7 +136,7 @@ export function initialNote(kind: NoteKind, selection: string): Note {
     case 'status':
       return {
         kind,
-        label: selection.slice(0, 60) || 'In progress',
+        label: selection || 'In progress',
         color: 'Blue',
       }
     case 'date': {
@@ -147,6 +148,6 @@ export function initialNote(kind: NoteKind, selection: string): Note {
       return { kind, value: 50, color: 'Green' }
     case 'flashcard':
     case 'details':
-      return { kind, title: '', body: selection.slice(0, 8000) }
+      return { kind, title: '', body: selection }
   }
 }

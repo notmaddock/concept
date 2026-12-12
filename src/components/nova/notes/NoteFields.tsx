@@ -1,3 +1,4 @@
+import { inputLimit } from './limits'
 import { lazy, Suspense } from 'react'
 import { NumberFields } from './numbers/NumberFields'
 import { TechnicalFields } from './technical/TechnicalFields'
@@ -81,7 +82,7 @@ export function NoteFields({
           <Label htmlFor="note-body">{card ? 'Answer' : 'Content'}</Label>
           <Textarea
             id="note-body"
-            maxLength={8000}
+            maxLength={inputLimit[note.kind]}
             className="max-h-[35dvh] min-h-28"
             value={note.body}
             onChange={(event) => change({ ...note, body: event.target.value })}
@@ -138,7 +139,7 @@ export function NoteFields({
                 id="note-label"
                 autoFocus
                 onFocus={(event) => event.target.select()}
-                maxLength={60}
+                maxLength={inputLimit.status}
                 value={note.label}
                 onChange={(event) =>
                   change({ ...note, label: event.target.value })

@@ -1,3 +1,4 @@
+import { inputLimit } from '../limits'
 import { Button } from '#/components/ui/button'
 import { Input } from '#/components/ui/input'
 import { Label } from '#/components/ui/label'
@@ -48,7 +49,7 @@ export function NumberFields({
             spellCheck={false}
             id="calculation"
             value={note.lines}
-            maxLength={3000}
+            maxLength={inputLimit.calculation}
             placeholder={'distance = 180\nhours = 3\nspeed = distance / hours'}
             className="max-h-48 min-h-28 font-mono"
             onChange={(event) => change({ ...note, lines: event.target.value })}
@@ -62,7 +63,7 @@ export function NumberFields({
             autoFocus
             spellCheck={false}
             value={note.formula}
-            maxLength={200}
+            maxLength={inputLimit.plot}
             className="font-mono"
             onChange={(event) =>
               change({ ...note, formula: event.target.value })

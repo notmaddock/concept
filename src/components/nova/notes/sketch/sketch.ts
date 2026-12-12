@@ -1,3 +1,4 @@
+import { inputLimit } from '../limits'
 import { z } from 'zod'
 
 export const board = { width: 800, height: 400, strokes: 128, points: 3600 }
@@ -28,7 +29,7 @@ const stroke = z
 
 export const sketchSchema = z.object({
   kind: z.literal('sketch'),
-  description: z.string().trim().max(240),
+  description: z.string().trim().max(inputLimit.sketch),
   grid: z.boolean(),
   strokes: z
     .array(stroke)

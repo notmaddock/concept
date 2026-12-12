@@ -1,3 +1,4 @@
+import { inputLimit } from '../limits'
 import { useEffect, useState } from 'react'
 import { Button } from '#/components/ui/button'
 import { Label } from '#/components/ui/label'
@@ -66,7 +67,7 @@ export function TechnicalFields({
         autoFocus
         id="note-source"
         spellCheck={false}
-        maxLength={diagram ? 8000 : 2000}
+        maxLength={inputLimit[note.kind]}
         className="max-h-[30dvh] min-h-24 font-mono text-sm"
         placeholder={diagram ? 'flowchart LR\n  A --> B' : 'E = mc^2'}
         value={note.source}

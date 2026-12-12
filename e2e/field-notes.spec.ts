@@ -312,3 +312,37 @@ test('draws, moves, erases and restores editable strokes', async ({ page }) => {
   await submit(page, 'Remove')
   await expect(image).toHaveCount(0)
 })
+
+test('preserves selected text for dates and only converts a selection that fits', async ({
+  page,
+}) => {
+  const editor = content(page)
+  const insert = async (name: string) => {
+    await page.getByRole('menuitem', { name: 'Insert', exact: true }).click()
+    await page.getByRole('menuitem', { name, exact: true }).click()
+  }
+  const sentence =
+    'A longer passage for the notebook that will not fit inside a short label.'
+  await page.keyboard.insertText(sentence)
+  await page.keyboard.press('Shift+Home')
+  await insert('Status')
+  await expect(
+    page.getByText('Select up to 60 characters to convert.'),
+  ).toBeVisible()
+  await expect(editor).toHaveText(sentence)
+  await editor.click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Shift+Home')
+  await insert('Date')
+  await page.getByLabel('Date', { exact: true }).fill('2026-04-18')
+  await page.getByRole('button', { name: /ISO/ }).click()
+  await submit(page)
+  await expect(editor).toHaveText(sentence + '2026-04-18')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Draft')
+  await page.keyboard.press('Shift+Home')
+  await insert('Status')
+  await expect(page.getByLabel('Label', { exact: true })).toHaveValue('Draft')
+  await submit(page)
+  await expect(editor.locator('[data-note-kind="status"]')).toHaveText('Draft')
+})

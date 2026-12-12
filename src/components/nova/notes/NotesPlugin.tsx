@@ -1,9 +1,11 @@
+import { inputLimit } from './limits'
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext'
 import {
   $getNodeByKey,
   $getRoot,
   $getSelection,
   $isRangeSelection,
+  $isDecoratorNode,
   COMMAND_PRIORITY_EDITOR,
   mergeRegister,
 } from 'lexical'
@@ -54,6 +56,12 @@ function $applyNote(target: Target, note: Note | null) {
   const selection = $getSelection()
   if (!$isRangeSelection(selection))
     throw new Error('Choose a text position first.')
+  if (!selection.isCollapsed() && !inputLimit[note.kind]) {
+    // These labels do not consume text. Preserve the passage and insert after it.
+    const end = selection.isBackward() ? selection.anchor : selection.focus
+    selection.anchor.set(end.key, end.offset, end.type)
+    selection.focus.set(end.key, end.offset, end.type)
+  }
   const node = $createNoteNode(note)
   if (node.isInline()) selection.insertNodes([node])
   else $insertBlocks([node])
@@ -92,9 +100,26 @@ export function NotesPlugin() {
               toast.error('Choose a text position outside a code block.')
               return true
             }
-            const text = selection.getTextContent()
-            if ((kind === 'status' && text.length > 60) || text.length > 8000) {
-              toast.error('Select a shorter passage to convert.')
+            if (
+              !selection.isCollapsed() &&
+              selection.getNodes().some($isDecoratorNode)
+            ) {
+              toast.error('Select just the text to convert.')
+              return true
+            }
+            const limit = inputLimit[kind]
+            const text = limit ? selection.getTextContent() : ''
+            if (text.length > limit) {
+              toast.error(
+                `Select up to ${limit.toLocaleString()} characters to convert.`,
+              )
+              return true
+            }
+            if (
+              ['inline-equation', 'status', 'plot', 'sketch'].includes(kind) &&
+              /[\r\n]/.test(text)
+            ) {
+              toast.error('Select a single line of text to convert.')
               return true
             }
             const bookmark = captureSelectionBookmark(editor)

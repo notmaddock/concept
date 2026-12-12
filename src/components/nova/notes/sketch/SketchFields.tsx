@@ -1,3 +1,4 @@
+import { inputLimit } from '../limits'
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -171,7 +172,7 @@ export default function SketchFields({
       <Label htmlFor="sketch-description">Alt text</Label>
       <Input
         id="sketch-description"
-        maxLength={240}
+        maxLength={inputLimit.sketch}
         value={note.description}
         placeholder="Describe the sketch"
         onChange={(event) =>

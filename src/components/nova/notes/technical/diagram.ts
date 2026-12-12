@@ -1,3 +1,4 @@
+import { inputLimit } from '../limits'
 import DOMPurify from 'dompurify'
 
 let worker: Worker | undefined
@@ -68,7 +69,10 @@ export function diagramImage(source: string): Promise<string> {
       ),
     )
   }
-  if (source.length > 8000 || source.split(/[;\n]/).length > 120) {
+  if (
+    source.length > inputLimit.diagram ||
+    source.split(/[;\n]/).length > 120
+  ) {
     return Promise.reject(
       new Error('Use up to 120 statements and 8,000 characters.'),
     )
