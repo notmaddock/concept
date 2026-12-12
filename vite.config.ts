@@ -21,6 +21,24 @@ const config = defineConfig({
   },
   resolve: { tsconfigPaths: true },
   optimizeDeps: { include: ['katex', 'beautiful-mermaid'] },
+  environments: {
+    client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            codeSplitting: {
+              groups: [
+                {
+                  name: 'react-runtime',
+                  test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  },
   build: {
     rolldownOptions: {
       // Timing diagnostics depend on machine load; opt in when profiling builds.

@@ -24,6 +24,11 @@ const headingId = createState('headingId', {
   resetOnCopyNode: true,
 })
 
+export function $copyHeadingId(previous: LexicalNode, next: LexicalNode) {
+  if ($isHeadingNode(previous) && $isHeadingNode(next))
+    $setState(next, headingId, $getState(previous, headingId))
+}
+
 export interface OutlineHeading {
   key: NodeKey
   text: string

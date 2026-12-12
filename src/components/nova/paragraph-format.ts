@@ -6,6 +6,8 @@ import {
   DEFAULT_EDITOR_DOM_CONFIG,
 } from 'lexical'
 import type { ElementNode, LexicalNode } from 'lexical'
+import { $copyBlockFormatIndent } from '@lexical/selection'
+import { $copyHeadingId } from './outline/outline'
 
 const properties = ['line-height', 'margin-top', 'margin-bottom'] as const
 // ElementNode's generic style is not serialized; NodeState survives save and collaboration.
@@ -19,6 +21,13 @@ export function $getParagraphStyle(node: LexicalNode) {
 
 export function $setParagraphStyle(node: ElementNode, value: string) {
   $setState(node, paragraphStyleState, value)
+}
+
+export function $copyBlockProperties(previous: ElementNode, next: ElementNode) {
+  $copyBlockFormatIndent(previous, next)
+  next.setDirection(previous.getDirection())
+  $setParagraphStyle(next, $getParagraphStyle(previous))
+  $copyHeadingId(previous, next)
 }
 
 let styleHelper: CSSStyleDeclaration | null = null

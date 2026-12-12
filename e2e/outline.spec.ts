@@ -97,6 +97,13 @@ test('inserts a live contents block, navigates from the sidebar, and reopens sav
     contents.getByRole('link', { name: 'Second chapter revised' }),
   ).toBeVisible()
   await expect(page).toHaveURL(secondUrl)
+  const sharedId = new URL(secondUrl).hash.slice(1)
+  await page.keyboard.press('Control+Alt+3')
+  const revised = editor.getByRole('heading', {
+    level: 3,
+    name: 'Second chapter revised',
+  })
+  await expect(revised).toHaveAttribute('id', sharedId)
   await page.keyboard.press('ArrowDown')
 
   await menu.getByRole('menuitem', { name: 'Insert', exact: true }).click()
@@ -114,9 +121,9 @@ test('inserts a live contents block, navigates from the sidebar, and reopens sav
     'First chapter',
     'Second chapter revised',
   ])
-  await expectCaretAt(
-    editor.getByRole('heading', { name: 'Second chapter revised' }),
-  )
+  await expect(page).toHaveURL(secondUrl)
+  await expect(revised).toHaveAttribute('id', sharedId)
+  await expectCaretAt(revised)
   await contents.last().hover()
   await contents
     .last()
