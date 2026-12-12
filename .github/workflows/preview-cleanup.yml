@@ -2,6 +2,7 @@ name: Preview Cleanup
 
 on:
   pull_request:
+    branches: [master]
     types: [closed]
 
 permissions:
@@ -16,6 +17,7 @@ jobs:
     name: Clean up PR Preview
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
       github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
