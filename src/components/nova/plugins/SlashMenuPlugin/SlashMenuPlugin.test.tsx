@@ -173,6 +173,8 @@ it.each([true, false])(
       'Progress',
       'Equation',
       'Inline equation',
+      'Function plot',
+      'Calculation',
       'Mermaid diagram',
       'Collapsible section',
       'Flashcard',

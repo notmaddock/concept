@@ -1,3 +1,4 @@
+import { NumberFields } from './numbers/NumberFields'
 import { TechnicalFields } from './technical/TechnicalFields'
 import { CheckIcon } from 'lucide-react'
 import { Button } from '#/components/ui/button'
@@ -44,6 +45,9 @@ export function NoteFields({
   change: (next: Note) => void
 }) {
   switch (note.kind) {
+    case 'plot':
+    case 'calculation':
+      return <NumberFields note={note} change={change} />
     case 'diagram':
     case 'equation':
     case 'inline-equation':

@@ -14,6 +14,7 @@ import { noteOptions, OPEN_NOTE_COMMAND, STUDY_CARDS_COMMAND } from './commands'
 import { inlineNote, noteText } from './note'
 import type { Note } from './note'
 
+const NumberView = lazy(() => import('./numbers/NumberView'))
 const TechnicalView = lazy(() => import('./technical/TechnicalView'))
 
 export function InlineLabel({
@@ -152,7 +153,15 @@ export function NoteView({ nodeKey, note }: { nodeKey: NodeKey; note: Note }) {
           </Button>
         )}
       </div>
-      {'source' in note ? preview : <Fold note={note} />}
+      {'source' in note ? (
+        preview
+      ) : note.kind === 'plot' || note.kind === 'calculation' ? (
+        <Suspense fallback={<code>{noteText(note)}</code>}>
+          <NumberView note={note} />
+        </Suspense>
+      ) : (
+        <Fold note={note} />
+      )}
     </figure>
   )
 }

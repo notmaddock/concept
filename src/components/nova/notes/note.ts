@@ -1,3 +1,4 @@
+import { numberText } from './numbers/number-export'
 import { z } from 'zod'
 
 export const colors = [
@@ -14,6 +15,7 @@ const fold = {
   body: z.string().trim().min(1).max(8000),
 }
 
+const limit = z.number().min(-1e6).max(1e6)
 const equationSource = z.string().trim().min(1).max(2000)
 export const noteSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -33,6 +35,19 @@ export const noteSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('flashcard'), ...fold }),
   z.object({ kind: z.literal('details'), ...fold }),
+  z.object({
+    kind: z.literal('plot'),
+    formula: z.string().trim().min(1).max(200),
+    xmin: limit,
+    xmax: limit,
+    ymin: limit,
+    ymax: limit,
+    parameter: z.number().min(-5).max(5),
+  }),
+  z.object({
+    kind: z.literal('calculation'),
+    lines: z.string().trim().min(1).max(3000),
+  }),
   z.object({ kind: z.literal('equation'), source: equationSource }),
   z.object({
     kind: z.literal('inline-equation'),
@@ -45,6 +60,8 @@ export const noteSchema = z.discriminatedUnion('kind', [
 ])
 export type Note = z.infer<typeof noteSchema>
 export type NoteKind = Note['kind']
+export type Plot = Extract<Note, { kind: 'plot' }>
+export type NumberNote = Extract<Note, { kind: 'plot' | 'calculation' }>
 export type TechnicalNote = Extract<Note, { source: string }>
 export type Flashcard = Extract<Note, { kind: 'flashcard' }>
 
@@ -59,6 +76,9 @@ export function inlineNote(note: Note) {
 
 export function noteText(note: Note): string {
   switch (note.kind) {
+    case 'plot':
+    case 'calculation':
+      return numberText(note)
     case 'equation':
     case 'inline-equation':
     case 'diagram':
@@ -87,6 +107,18 @@ export function parseNote(input: unknown): Note | null {
 
 export function initialNote(kind: NoteKind, selection: string): Note {
   switch (kind) {
+    case 'plot':
+      return {
+        kind,
+        formula: selection || 'a * sin(x)',
+        xmin: -8,
+        xmax: 8,
+        ymin: -4,
+        ymax: 4,
+        parameter: 2,
+      }
+    case 'calculation':
+      return { kind, lines: selection }
     case 'equation':
     case 'inline-equation':
     case 'diagram':

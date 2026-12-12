@@ -1,3 +1,4 @@
+import { exportNumbers } from './numbers/number-export'
 import { inlineNote, noteText, parseNote } from './note'
 import type { Note } from './note'
 
@@ -16,7 +17,9 @@ export function exportNote(document: Document, note: Note) {
   element.dataset.conceptNote = encodeURIComponent(JSON.stringify(note))
   element.dataset.noteKind = note.kind
   if ('color' in note) element.dataset.noteColor = note.color
-  if ('source' in note) {
+  if (note.kind === 'calculation' || note.kind === 'plot')
+    exportNumbers(element, note)
+  else if ('source' in note) {
     const code = document.createElement(
       note.kind === 'inline-equation' ? 'code' : 'pre',
     )

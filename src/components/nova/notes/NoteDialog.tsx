@@ -1,3 +1,5 @@
+import { calculate } from './numbers/expression'
+import { plotCurve } from './numbers/plot'
 import { validateSource } from './technical/technical-export'
 import { useState, useEffect, useRef } from 'react'
 import { Trash2Icon } from 'lucide-react'
@@ -46,7 +48,9 @@ export default function NoteDialog({
       <DialogContent
         finalFocus={false}
         className={
-          'source' in note
+          'source' in note ||
+          note.kind === 'plot' ||
+          note.kind === 'calculation'
             ? 'max-h-[90dvh] overflow-y-auto sm:max-w-xl'
             : 'max-h-[90dvh] overflow-y-auto'
         }
@@ -72,6 +76,16 @@ export default function NoteDialog({
               return
             }
             if (checking) return
+            try {
+              if (result.kind === 'calculation') calculate(result.lines)
+              if (result.kind === 'plot' && !plotCurve(result).visible)
+                throw new Error('Choose a range that shows the curve.')
+            } catch (error) {
+              toast.error(
+                error instanceof Error ? error.message : 'Invalid expression.',
+              )
+              return
+            }
             if (!('source' in result)) {
               save(result)
               return

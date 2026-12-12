@@ -1,6 +1,8 @@
 import { createCommand } from 'lexical'
 import type { NodeKey } from 'lexical'
 import {
+  ChartSplineIcon,
+  CalculatorIcon,
   SigmaIcon,
   NetworkIcon,
   RadicalIcon,
@@ -43,6 +45,16 @@ export const noteOptions = {
     label: 'Inline equation',
     icon: RadicalIcon,
     keywords: ['math', 'latex', 'formula'],
+  },
+  plot: {
+    label: 'Function plot',
+    icon: ChartSplineIcon,
+    keywords: ['graph', 'curve', 'math', 'function', 'slider'],
+  },
+  calculation: {
+    label: 'Calculation',
+    icon: CalculatorIcon,
+    keywords: ['calculator', 'math', 'variables', 'scratchpad'],
   },
   diagram: {
     label: 'Mermaid diagram',

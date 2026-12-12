@@ -58,6 +58,12 @@ export const blockNoteMarkdown: MultilineElementTransformer = {
   export(node) {
     if (!(node instanceof BlockNoteNode)) return null
     const note = node.getNote()
+    if (note?.kind === 'calculation' || note?.kind === 'plot')
+      return node
+        .getTextContent()
+        .split('\n')
+        .map((line) => '    ' + line)
+        .join('\n')
     if (note?.kind === 'equation') return '$$\n' + note.source + '\n$$'
     if (note?.kind === 'diagram') {
       const fence = '`'.repeat(
