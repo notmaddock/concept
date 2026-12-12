@@ -8,11 +8,13 @@ import {
   PencilIcon,
   LayersIcon,
 } from 'lucide-react'
-import { useId, useState } from 'react'
+import { lazy, Suspense, useId, useState } from 'react'
 import { Button } from '#/components/ui/button'
 import { noteOptions, OPEN_NOTE_COMMAND, STUDY_CARDS_COMMAND } from './commands'
 import { inlineNote, noteText } from './note'
 import type { Note } from './note'
+
+const TechnicalView = lazy(() => import('./technical/TechnicalView'))
 
 export function InlineLabel({
   note,
@@ -85,8 +87,19 @@ export function NoteView({ nodeKey, note }: { nodeKey: NodeKey; note: Note }) {
   const edit = () =>
     editor.dispatchCommand(OPEN_NOTE_COMMAND, { key: nodeKey, kind: note.kind })
   const label = 'Edit ' + noteOptions[note.kind].label.toLowerCase()
+  const preview =
+    'source' in note ? (
+      <Suspense fallback={<code>{note.source}</code>}>
+        <TechnicalView note={note} />
+      </Suspense>
+    ) : null
   if (inlineNote(note)) {
-    const value = <InlineLabel note={note} />
+    const value =
+      note.kind === 'inline-equation' ? (
+        <span data-note-kind={note.kind}>{preview}</span>
+      ) : (
+        <InlineLabel note={note} />
+      )
     if (!editable) return value
     return (
       <Button
@@ -109,6 +122,7 @@ export function NoteView({ nodeKey, note }: { nodeKey: NodeKey; note: Note }) {
       data-note-kind={note.kind}
       data-note-selected={selected || undefined}
       className="group/note relative"
+      onDoubleClick={editable && preview ? edit : undefined}
     >
       <div className="absolute end-1 top-1 z-1 flex items-center gap-1 rounded-lg bg-popover text-popover-foreground opacity-0 shadow-sm transition-opacity group-hover/note:opacity-100 focus-within:opacity-100 pointer-coarse:static pointer-coarse:mb-2 pointer-coarse:w-fit pointer-coarse:opacity-100 print:hidden">
         {note.kind === 'flashcard' && (
@@ -138,7 +152,7 @@ export function NoteView({ nodeKey, note }: { nodeKey: NodeKey; note: Note }) {
           </Button>
         )}
       </div>
-      <Fold note={note} />
+      {'source' in note ? preview : <Fold note={note} />}
     </figure>
   )
 }

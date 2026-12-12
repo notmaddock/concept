@@ -1,6 +1,9 @@
 import { createCommand } from 'lexical'
 import type { NodeKey } from 'lexical'
 import {
+  SigmaIcon,
+  NetworkIcon,
+  RadicalIcon,
   CalendarDaysIcon,
   CircleGaugeIcon,
   ListCollapseIcon,
@@ -30,6 +33,21 @@ export const noteOptions = {
     label: 'Progress',
     icon: CircleGaugeIcon,
     keywords: ['percentage', 'meter', 'bar'],
+  },
+  equation: {
+    label: 'Equation',
+    icon: SigmaIcon,
+    keywords: ['math', 'latex', 'formula', 'display', 'block'],
+  },
+  'inline-equation': {
+    label: 'Inline equation',
+    icon: RadicalIcon,
+    keywords: ['math', 'latex', 'formula'],
+  },
+  diagram: {
+    label: 'Mermaid diagram',
+    icon: NetworkIcon,
+    keywords: ['flowchart', 'graph', 'sequence', 'uml', 'xy chart'],
   },
   details: {
     label: 'Collapsible section',

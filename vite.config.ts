@@ -20,6 +20,7 @@ const config = defineConfig({
     __APP_VERSION__: JSON.stringify(version),
   },
   resolve: { tsconfigPaths: true },
+  optimizeDeps: { include: ['katex', 'beautiful-mermaid'] },
   build: {
     rolldownOptions: {
       // Timing diagnostics depend on machine load; opt in when profiling builds.

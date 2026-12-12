@@ -1,3 +1,4 @@
+import { TechnicalFields } from './technical/TechnicalFields'
 import { CheckIcon } from 'lucide-react'
 import { Button } from '#/components/ui/button'
 import { Label } from '#/components/ui/label'
@@ -43,6 +44,10 @@ export function NoteFields({
   change: (next: Note) => void
 }) {
   switch (note.kind) {
+    case 'diagram':
+    case 'equation':
+    case 'inline-equation':
+      return <TechnicalFields note={note} change={change} />
     case 'details':
     case 'flashcard': {
       const card = note.kind === 'flashcard'

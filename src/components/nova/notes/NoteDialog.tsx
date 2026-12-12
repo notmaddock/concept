@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { validateSource } from './technical/technical-export'
+import { useState, useEffect, useRef } from 'react'
 import { Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '#/components/ui/button'
@@ -25,6 +26,14 @@ export default function NoteDialog({
   save: (note: Note | null) => void
   close: () => void
 }) {
+  const [checking, setChecking] = useState(false)
+  const alive = useRef(false)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const [note, change] = useState(initial)
   const { label, icon: Icon } = noteOptions[note.kind]
   return (
@@ -36,7 +45,11 @@ export default function NoteDialog({
     >
       <DialogContent
         finalFocus={false}
-        className="max-h-[90dvh] overflow-y-auto"
+        className={
+          'source' in note
+            ? 'max-h-[90dvh] overflow-y-auto sm:max-w-xl'
+            : 'max-h-[90dvh] overflow-y-auto'
+        }
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -58,7 +71,27 @@ export default function NoteDialog({
               )
               return
             }
-            save(result)
+            if (checking) return
+            if (!('source' in result)) {
+              save(result)
+              return
+            }
+            setChecking(true)
+            void validateSource(result)
+              .then(() => {
+                if (alive.current) save(result)
+              })
+              .catch((error: unknown) => {
+                if (alive.current)
+                  toast.error(
+                    error instanceof Error
+                      ? error.message
+                      : 'Check the source and try again.',
+                  )
+              })
+              .finally(() => {
+                if (alive.current) setChecking(false)
+              })
           }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -67,9 +100,11 @@ export default function NoteDialog({
             }
           }}
         >
-          <NoteFields note={note} change={change} />
+          <fieldset disabled={checking} className="grid min-w-0 gap-3">
+            <NoteFields note={note} change={change} />
+          </fieldset>
           <DialogFooter className="mt-3">
-            {editing && (
+            {editing && !checking && (
               <Button
                 type="button"
                 variant="ghost"
@@ -83,7 +118,9 @@ export default function NoteDialog({
             <Button type="button" variant="outline" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit">{editing ? 'Save' : 'Insert'}</Button>
+            <Button type="submit" disabled={checking}>
+              {editing ? 'Save' : 'Insert'}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

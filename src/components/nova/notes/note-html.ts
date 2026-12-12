@@ -16,7 +16,13 @@ export function exportNote(document: Document, note: Note) {
   element.dataset.conceptNote = encodeURIComponent(JSON.stringify(note))
   element.dataset.noteKind = note.kind
   if ('color' in note) element.dataset.noteColor = note.color
-  if (note.kind === 'flashcard' || note.kind === 'details') {
+  if ('source' in note) {
+    const code = document.createElement(
+      note.kind === 'inline-equation' ? 'code' : 'pre',
+    )
+    code.textContent = note.source
+    element.append(code)
+  } else if (note.kind === 'flashcard' || note.kind === 'details') {
     const details = document.createElement('details')
     const title = document.createElement('summary')
     title.textContent = note.title

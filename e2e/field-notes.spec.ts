@@ -138,3 +138,50 @@ test('studies cards with a retry round and prints hidden answers', async ({
   await page.emulateMedia({ media: 'print' })
   await expect(editor.getByText('Second answer')).toBeVisible()
 })
+
+test('previews local math and Mermaid and edits the restored diagram', async ({
+  page,
+}) => {
+  const editor = content(page)
+  const dialog = page.getByRole('dialog')
+  await slash(page, 'equation', 'Equation')
+  await dialog.getByRole('button', { name: 'Integral' }).click()
+  await expect(dialog.locator('.katex')).toBeVisible({ timeout: 15000 })
+  await submit(page)
+  await expect(editor.locator('.katex')).toBeVisible()
+  await page.keyboard.type('Speed ')
+  await slash(page, 'inline equation', 'Inline equation')
+  await dialog.getByLabel('LaTeX').fill('v = d/t')
+  await submit(page)
+  await expect(
+    editor.locator('[data-note-kind="inline-equation"] .katex'),
+  ).toBeVisible()
+  await page.keyboard.press('Enter')
+  await slash(page, 'mermaid', 'Mermaid diagram')
+  await dialog.getByText('Flowchart', { exact: true }).click()
+  const img = dialog.locator('img[data-diagram]')
+  await expect(img).toBeVisible({ timeout: 15000 })
+  await expect
+    .poll(() => img.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(50)
+  await submit(page)
+  await expect(editor.locator('img[data-diagram]')).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'All changes saved locally' }),
+  ).toBeVisible()
+  await page.reload()
+  await expect(editor.locator('.katex')).toHaveCount(2, { timeout: 15000 })
+  await expect(editor.locator('img[data-diagram]')).toBeVisible({
+    timeout: 15000,
+  })
+  await editor.getByRole('button', { name: 'Edit mermaid diagram' }).click()
+  await expect(dialog.getByLabel('Mermaid', { exact: true })).toHaveValue(
+    /flowchart LR/,
+  )
+  await dialog.getByText('Sequence', { exact: true }).click()
+  await submit(page, 'Save')
+  await expect(editor.locator('img[data-diagram]')).toHaveAttribute(
+    'alt',
+    /sequenceDiagram/,
+  )
+})

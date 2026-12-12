@@ -106,3 +106,36 @@ figure[data-note-kind] summary {
     outline: none;
   }
 }
+[data-note-kind='diagram'] img[data-diagram],
+[data-technical-preview] img[data-diagram] {
+  display: block;
+  max-width: 100%;
+  max-height: 32rem;
+  margin-inline: auto;
+}
+[data-note-kind='equation'],
+[data-technical-preview] {
+  text-align: center;
+  overflow-x: auto;
+}
+[data-note-kind='inline-equation'] {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+  line-height: 1;
+}
+[data-note-kind='equation'] .katex-display {
+  margin: 0.5em 0;
+}
+@media screen {
+  .dark img[data-diagram] {
+    filter: invert(1) hue-rotate(180deg);
+  }
+}
+@media print {
+  [data-note-kind='equation'],
+  [data-note-kind='inline-equation'] {
+    overflow: visible;
+  }
+}

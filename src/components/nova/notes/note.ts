@@ -14,6 +14,7 @@ const fold = {
   body: z.string().trim().min(1).max(8000),
 }
 
+const equationSource = z.string().trim().min(1).max(2000)
 export const noteSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('status'),
@@ -32,19 +33,36 @@ export const noteSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('flashcard'), ...fold }),
   z.object({ kind: z.literal('details'), ...fold }),
+  z.object({ kind: z.literal('equation'), source: equationSource }),
+  z.object({
+    kind: z.literal('inline-equation'),
+    source: equationSource.regex(/^[^\r\n]+$/),
+  }),
+  z.object({
+    kind: z.literal('diagram'),
+    source: z.string().trim().min(1).max(8000),
+  }),
 ])
 export type Note = z.infer<typeof noteSchema>
 export type NoteKind = Note['kind']
+export type TechnicalNote = Extract<Note, { source: string }>
 export type Flashcard = Extract<Note, { kind: 'flashcard' }>
 
 export function inlineNote(note: Note) {
   return (
-    note.kind === 'status' || note.kind === 'date' || note.kind === 'progress'
+    note.kind === 'inline-equation' ||
+    note.kind === 'status' ||
+    note.kind === 'date' ||
+    note.kind === 'progress'
   )
 }
 
 export function noteText(note: Note): string {
   switch (note.kind) {
+    case 'equation':
+    case 'inline-equation':
+    case 'diagram':
+      return note.source
     case 'date':
       return note.format === 'ISO'
         ? note.date
@@ -69,6 +87,10 @@ export function parseNote(input: unknown): Note | null {
 
 export function initialNote(kind: NoteKind, selection: string): Note {
   switch (kind) {
+    case 'equation':
+    case 'inline-equation':
+    case 'diagram':
+      return { kind, source: selection }
     case 'status':
       return {
         kind,
