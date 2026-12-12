@@ -1,3 +1,4 @@
+import { CalloutExtension } from './callouts/commands'
 import {
   AutoFocusExtension,
   ClickAfterLastBlockExtension,
@@ -62,6 +63,7 @@ export const editorExtension = defineExtension({
   },
   dependencies: [
     RichTextExtension,
+    CalloutExtension,
     HistoryExtension,
     ListExtension,
     CheckListExtension,

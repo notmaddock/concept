@@ -168,6 +168,11 @@ it.each([true, false])(
       'Table of contents',
       'Two columns',
       'Three columns',
+      'Note callout',
+      'Tip callout',
+      'Important callout',
+      'Warning callout',
+      'Caution callout',
       ...(enabled ? ['Image'] : []),
     ]
     expect(visibleOptions().map((option) => option.textContent)).toEqual(titles)

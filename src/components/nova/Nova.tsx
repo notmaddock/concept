@@ -1,3 +1,4 @@
+import './callouts/callouts.css'
 import '#/styles/editor.css'
 import './columns/column-layout.css'
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext'

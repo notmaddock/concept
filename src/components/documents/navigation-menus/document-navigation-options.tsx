@@ -1,3 +1,8 @@
+import { calloutTypes } from '#/components/nova/callouts/CalloutNode'
+import {
+  calloutIcons,
+  SET_CALLOUT_COMMAND,
+} from '#/components/nova/callouts/commands'
 import { INSERT_IMAGE_COMMAND } from '#/components/nova/images/commands'
 import { OPEN_LINK_DIALOG_COMMAND } from '#/components/nova/plugins/LinkPlugin/commands'
 import { insertCodeBlock } from '#/components/nova/plugins/CodePlugin/commands'
@@ -95,6 +100,7 @@ type NavigationContext = {
   onInsertLink?: () => void
   onInsertCodeBlock?: () => void
   onInsertPageBreak: () => void
+  onCallout: (kind: (typeof calloutTypes)[number]) => void
   onInsertTable: () => void
   onInsertContents: () => void
   outlineOpen: boolean
@@ -436,6 +442,21 @@ export const documentNavigation: MenuDefinition[] = [
         disabled: (context) => Boolean(context.readOnly),
       },
       {
+        id: 'callout',
+        label: 'Callout',
+        icon: calloutIcons.Note,
+        children: calloutTypes.map((kind) => ({
+          id: `callout-${kind.toLowerCase()}`,
+          label: `${kind} callout`,
+          menuLabel: kind,
+          icon: calloutIcons[kind],
+          keywords: ['callout', 'alert', kind],
+          focusAfterSelect: 'editor' as const,
+          onSelect: (context: NavigationContext) => context.onCallout(kind),
+          disabled: (context: NavigationContext) => Boolean(context.readOnly),
+        })),
+      },
+      {
         id: 'insert-code-block',
         label: 'Code block',
         shortcut: getEditorActionShortcut('insert-code-block'),
@@ -636,6 +657,13 @@ export function useDocumentNavigationOptions(
     },
     onInsertPageBreak: () => {
       workspace.editorRef.current?.dispatchCommand(INSERT_PAGE_BREAK, undefined)
+    },
+    onCallout: async (kind) => {
+      const editor = workspace.editorRef.current
+      if (!editor) return
+      editor.dispatchCommand(SET_CALLOUT_COMMAND, kind)
+      await Promise.resolve()
+      if (workspace.editorRef.current === editor) workspace.focusEditor()
     },
     onInsertTable: () => {
       workspace.editorRef.current?.dispatchCommand(

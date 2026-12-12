@@ -37,6 +37,7 @@ const referenceFreeTypes = new Set([
   'tab',
   'heading',
   'quote',
+  'callout',
   'list',
   'listitem',
   'code',

@@ -1,3 +1,4 @@
+import { CalloutNode } from './callouts/CalloutNode'
 import { CodeHighlightNode, CodeNode } from '@lexical/code'
 import { HorizontalRuleNode } from '@lexical/extension'
 import { AutoLinkNode, LinkNode } from '@lexical/link'
@@ -15,6 +16,7 @@ import { ColumnLayoutNode, ColumnNode } from './columns/ColumnLayoutNode'
 export const documentNodes: Array<Klass<LexicalNode>> = [
   HeadingNode,
   QuoteNode,
+  CalloutNode,
   ListNode,
   ListItemNode,
   HorizontalRuleNode,
