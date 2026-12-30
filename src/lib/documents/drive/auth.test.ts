@@ -25,15 +25,39 @@ afterEach(() => {
 })
 
 function session(connected = true, configured = true, status = 200) {
-  return new Response(JSON.stringify({ connected, configured }), { status })
+  return new Response(
+    JSON.stringify({
+      connected,
+      configured,
+      accountId: connected ? 'account' : undefined,
+    }),
+    { status },
+  )
 }
 
 function brokerToken(
   value = 'google-access-token',
   expiresAt = Date.now() + 3600000,
 ) {
-  return new Response(JSON.stringify({ accessToken: value, expiresAt }))
+  return new Response(
+    JSON.stringify({ accessToken: value, expiresAt, accountId: 'account' }),
+  )
 }
+
+it('rejects a token issued for a different Drive account', async () => {
+  fetchMock.mockResolvedValueOnce(session()).mockResolvedValueOnce(
+    Response.json({
+      accessToken: 'other-token',
+      expiresAt: Date.now() + 3600000,
+      accountId: 'other',
+    }),
+  )
+  const auth = await import('./auth')
+  await auth.prepareGoogleDriveAuth()
+  expect(auth.getGoogleDriveAccountId()).toBe('account')
+  await expect(auth.getGoogleDriveToken()).rejects.toThrow('account changed')
+  expect(auth.getGoogleDriveAccountId()).toBeUndefined()
+})
 
 it('deduplicates token acquisition and caches credentials in module memory', async () => {
   fetchMock.mockResolvedValueOnce(brokerToken())

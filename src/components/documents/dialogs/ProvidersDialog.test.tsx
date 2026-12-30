@@ -53,7 +53,9 @@ it('offers Connect or Disconnect based on connection state and disables actions 
   await render(false, true)
   expect(button('Connect').disabled).toBe(true)
   await render(true)
-  expect(document.body.textContent).toContain('Connected')
+  expect(document.body.textContent).toContain(
+    'Disconnecting clears synced offline copies',
+  )
   expect(button('Connect')).toBeUndefined()
   await act(() => button('Disconnect').click())
   expect(onDisconnect).toHaveBeenCalledOnce()

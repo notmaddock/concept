@@ -6,6 +6,7 @@ import type { DocumentInfo, DocumentPersistence } from '#/lib/documents/storage'
 import type { DriveFileVersion } from '#/lib/documents/drive/api'
 import {
   connectGoogleDrive,
+  getGoogleDriveAccountId,
   isGoogleDriveConnected,
   isGoogleDriveAuthError,
   isGoogleDriveConfigured,
@@ -170,6 +171,7 @@ export function SaveToDriveDialog({
         updatedAt: now,
         drive: {
           fileId: remote.file.id,
+          accountId: getGoogleDriveAccountId(),
           offlineAvailable: false,
           etag: remote.etag,
           revision: remote.file.headRevisionId ?? remote.file.version,

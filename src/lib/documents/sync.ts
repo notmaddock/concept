@@ -19,6 +19,7 @@ import { localDocumentStorage } from './storage'
 import type { DocumentInfo, DocumentPersistence } from './storage'
 import {
   GoogleDriveAuthError,
+  getGoogleDriveAccountId,
   isGoogleDriveAuthError,
   isGoogleDriveConnected,
   subscribeGoogleDriveAuth,
@@ -405,7 +406,11 @@ export class DocumentSync {
    */
   private async applyLiveCollaboration() {
     if (this.isStopped() || !this.info.drive || this.background) return
-    if (!isLiveCollaborationEnabled()) {
+    if (
+      !isLiveCollaborationEnabled() ||
+      (this.info.drive.accountId &&
+        this.info.drive.accountId !== getGoogleDriveAccountId())
+    ) {
       this.realtimeProvider?.disconnect()
       this.realtimeChanged()
       return
@@ -476,7 +481,16 @@ export class DocumentSync {
     void this.sync(true)
   }
 
+  private checkDriveAccount() {
+    const accountId = this.info.drive?.accountId
+    if (accountId && accountId !== getGoogleDriveAccountId())
+      throw new GoogleDriveAuthError(
+        'Reconnect the original Google Drive account.',
+      )
+  }
+
   private async download(initial?: DriveFileVersion) {
+    this.checkDriveAccount()
     const remote = await readConceptFile(
       this.info.drive!.fileId,
       this.abort.signal,
@@ -591,6 +605,7 @@ export class DocumentSync {
   }
 
   private async run(checkRemote: boolean) {
+    this.checkDriveAccount()
     if (checkRemote || !this.etag) {
       const current =
         this.etag && this.acknowledged
@@ -657,6 +672,7 @@ export class DocumentSync {
           name === this.remoteFilename?.replace(/\.concept$/i, '')
             ? this.remoteFilename
             : undefined
+        this.checkDriveAccount()
         const remote = await updateConceptFile(
           this.info.drive!.fileId,
           name,

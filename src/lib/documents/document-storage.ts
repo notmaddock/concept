@@ -15,10 +15,32 @@ import {
   listConceptFiles,
   trashConceptFile,
 } from './drive/api'
+import { assertDriveAccount, matchesDriveAccount } from './drive/account'
+import { disconnectGoogleDrive, getGoogleDriveAccountId } from './drive/auth'
 import { createRealtimeProvider } from './realtime/factory'
+
+export async function disconnectDriveDocuments() {
+  const accountId = getGoogleDriveAccountId()
+  if (!accountId)
+    throw new Error('Reconnect Google Drive to verify the current account.')
+  const documents = (await localDocumentStorage.list()).filter(
+    (document) => document.drive && matchesDriveAccount(document, accountId),
+  )
+  await Promise.all(
+    documents.map(({ id }) =>
+      localDocumentStorage.flushDriveDocument(id, accountId),
+    ),
+  )
+  if (getGoogleDriveAccountId() !== accountId)
+    throw new Error('Google Drive account changed. Try again.')
+  await disconnectGoogleDrive()
+  for (const { id } of documents)
+    await localDocumentStorage.clearDriveCopy(id, accountId)
+}
 
 export async function refreshDriveDocuments() {
   const files = await listConceptFiles()
+  const accountId = getGoogleDriveAccountId()
   await Promise.all(
     files.map(async (file) => {
       const id = `G${file.id}`
@@ -30,23 +52,27 @@ export async function refreshDriveDocuments() {
         readOnly: isReadOnly,
         drive: {
           fileId: file.id,
+          accountId,
           offlineAvailable: false,
           readOnly: isReadOnly,
         },
       }
       await localDocumentStorage.patch(
         id,
-        (current) => ({
-          ...current,
-          readOnly: isReadOnly,
-          drive: current.drive
-            ? { ...current.drive, readOnly: isReadOnly }
-            : undefined,
-          name: current.drive?.dirty ? current.name : initial.name,
-          updatedAt: current.drive?.dirty
-            ? current.updatedAt
-            : initial.updatedAt,
-        }),
+        (current) => {
+          if (!matchesDriveAccount(current, accountId)) return current
+          return {
+            ...current,
+            readOnly: isReadOnly,
+            drive: current.drive
+              ? { ...current.drive, readOnly: isReadOnly }
+              : undefined,
+            name: current.drive?.dirty ? current.name : initial.name,
+            updatedAt: current.drive?.dirty
+              ? current.updatedAt
+              : initial.updatedAt,
+          }
+        },
         initial,
       )
     }),
@@ -57,6 +83,7 @@ export async function refreshDriveDocuments() {
 async function ensureDocument(id: string, resourceKey?: string) {
   const existing = await localDocumentStorage.get(id)
   if (existing) {
+    assertDriveAccount(existing, getGoogleDriveAccountId())
     if (resourceKey && existing.drive?.resourceKey !== resourceKey)
       return localDocumentStorage.patch(id, (current) => ({
         ...current,
@@ -74,12 +101,19 @@ async function ensureDocument(id: string, resourceKey?: string) {
     readOnly: isReadOnly,
     drive: {
       fileId: file.id,
+      accountId: getGoogleDriveAccountId(),
       offlineAvailable: false,
       readOnly: isReadOnly,
       resourceKey,
     },
   }
-  return localDocumentStorage.patch(id, (current) => current, info)
+  const registered = await localDocumentStorage.patch(
+    id,
+    (current) => current,
+    info,
+  )
+  assertDriveAccount(registered, getGoogleDriveAccountId())
+  return registered
 }
 
 export const documentStorage: DocumentStorage = {
@@ -117,6 +151,7 @@ export const documentStorage: DocumentStorage = {
   },
   async delete(id) {
     const info = await localDocumentStorage.get(id)
+    if (info) assertDriveAccount(info, getGoogleDriveAccountId())
     if (info?.drive && !info.readOnly && !info.drive.readOnly) {
       try {
         await trashConceptFile(info.drive.fileId, info.drive.resourceKey)

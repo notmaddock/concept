@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   prepareAuth: vi.fn(async () => {}),
   disconnect: vi.fn(async () => {}),
   navigate: vi.fn(async () => {}),
-  deleteLocal: vi.fn<(id: string) => Promise<void>>(async () => {}),
   openPicker: vi.fn(),
   storageGet: vi.fn(async (_id?: string) => undefined),
   setOffline: vi.fn<(id: string, value: boolean) => Promise<void>>(
@@ -43,7 +42,7 @@ vi.mock('#/lib/documents/drive/auth', () => ({
   connectGoogleDrive: vi.fn(),
   getGoogleDriveToken: vi.fn(),
   prepareGoogleDriveAuth: () => mocks.prepareAuth(),
-  disconnectGoogleDrive: () => mocks.disconnect(),
+  getGoogleDriveAccountId: () => (mocks.connected ? 'account' : undefined),
   isGoogleDriveConnected: () => mocks.connected,
   subscribeGoogleDriveAuth: (listener: () => void) => {
     mocks.listeners.add(listener)
@@ -54,16 +53,12 @@ vi.mock('#/lib/documents/drive/auth', () => ({
 }))
 vi.mock('#/lib/documents/document-storage', () => ({
   refreshDriveDocuments: () => mocks.refresh(),
+  disconnectDriveDocuments: () => mocks.disconnect(),
   documentStorage: {
     get: (id: string) => mocks.storageGet(id),
   },
   setDocumentOfflineAvailable: (id: string, value: boolean) =>
     mocks.setOffline(id, value),
-}))
-vi.mock('#/lib/documents/storage', () => ({
-  localDocumentStorage: {
-    delete: (id: string) => mocks.deleteLocal(id),
-  },
 }))
 vi.mock('#/lib/documents/sync', () => ({
   documentSessions: new Map(),
@@ -85,7 +80,6 @@ beforeEach(() => {
   mocks.prepareAuth.mockClear()
   mocks.disconnect.mockReset()
   mocks.navigate.mockClear()
-  mocks.deleteLocal.mockClear()
   mocks.openPicker.mockReset()
   mocks.storageGet.mockReset()
   mocks.storageGet.mockResolvedValue(undefined)
@@ -148,7 +142,7 @@ it('clears source loading when authentication expires before the Drive fetch com
   expect(workspace.driveLoading).toBe(false)
 })
 
-it('hides non-offline, non-dirty Drive documents when disconnected and deletes non-dirty Drive documents on disconnect', async () => {
+it('hides non-offline, non-dirty Drive documents when disconnected and delegates disconnect to storage', async () => {
   const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
   mocks.connected = false
   mocks.refresh.mockResolvedValue(new Set(['Gclean', 'Gdirty', 'Goffline']))
@@ -220,11 +214,37 @@ it('hides non-offline, non-dirty Drive documents when disconnected and deletes n
   await act(async () => {
     workspace.disconnectDrive()
   })
-  expect(mocks.deleteLocal).toHaveBeenCalledWith('Gclean')
-  expect(mocks.deleteLocal).toHaveBeenCalledWith('Goffline')
-  expect(mocks.deleteLocal).not.toHaveBeenCalledWith('Gdirty')
-  expect(mocks.deleteLocal).not.toHaveBeenCalledWith('local-1')
+  expect(mocks.disconnect).toHaveBeenCalledOnce()
   expect(mocks.navigate).toHaveBeenCalledWith({ to: '/' })
+})
+
+it('hides recovery copies belonging to a different connected account', async () => {
+  mocks.document = {
+    id: 'Gshared',
+    name: 'Pending',
+    updatedAt: 1,
+    drive: {
+      fileId: 'shared',
+      dirty: true,
+      offlineAvailable: true,
+      accountId: 'other',
+    },
+  }
+  mocks.documents = [mocks.document]
+  mocks.refresh.mockResolvedValue(new Set(['Gshared']))
+  function Harness() {
+    workspace = useDocumentWorkspace()
+    return null
+  }
+  await act(async () => {
+    root.render(
+      <DocumentWorkspaceProvider id="Gshared">
+        <Harness />
+      </DocumentWorkspaceProvider>,
+    )
+  })
+  expect(workspace.documents).toEqual([])
+  expect(workspace.document).toBeUndefined()
 })
 
 it('preserves current state and does not navigate when picker is cancelled', async () => {

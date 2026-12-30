@@ -78,22 +78,27 @@ function request(path = 'token', init: RequestInit = {}) {
   })
 }
 
-it('returns only connection status without fetching or refreshing tokens', async () => {
+it('returns connection status and the local account ID without fetching or refreshing tokens', async () => {
   const response = await handleDriveToken(request('session'), bindings)
-  expect(await response.json()).toEqual({ connected: true, configured: true })
+  expect(await response.json()).toEqual({
+    connected: true,
+    configured: true,
+    accountId: 'local-account-id',
+  })
   expect(mocks.getAccessToken).not.toHaveBeenCalled()
   expect(mocks.refreshToken).not.toHaveBeenCalled()
   expect(response.headers.get('Cache-Control')).toBe('no-store')
   expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull()
 })
 
-it('returns only the access token and epoch expiry for the session-selected Google account', async () => {
+it('returns the access token, epoch expiry and local account ID for the session-selected Google account', async () => {
   const input = request()
   const response = await handleDriveToken(input, bindings)
   expect(response.status).toBe(200)
   expect(await response.json()).toEqual({
     accessToken: 'browser-access-token',
     expiresAt,
+    accountId: 'local-account-id',
   })
   expect(mocks.getAccessToken).toHaveBeenCalledWith({
     headers: input.headers,
@@ -128,6 +133,7 @@ it('forces a server-side refresh without returning refresh or ID tokens', async 
   expect(await response.json()).toEqual({
     accessToken: 'fresh-browser-token',
     expiresAt,
+    accountId: 'local-account-id',
   })
   expect(mocks.refreshToken).toHaveBeenCalledWith({
     headers: input.headers,

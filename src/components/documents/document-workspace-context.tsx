@@ -17,17 +17,18 @@ import { downloadExport, serializeExport } from '#/lib/documents/export'
 import {
   connectGoogleDrive,
   prepareGoogleDriveAuth,
-  disconnectGoogleDrive,
+  getGoogleDriveAccountId,
   isGoogleDriveConnected,
   subscribeGoogleDriveAuth,
 } from '#/lib/documents/drive/auth'
 import {
   refreshDriveDocuments,
+  disconnectDriveDocuments,
   documentStorage,
   setDocumentOfflineAvailable,
 } from '#/lib/documents/document-storage'
+import { matchesDriveAccount } from '#/lib/documents/drive/account'
 import { openGooglePicker } from '#/lib/documents/drive/picker'
-import { localDocumentStorage } from '#/lib/documents/storage'
 import {
   documentSessions,
   getSaveStatus,
@@ -78,7 +79,16 @@ const ChangelogDialog = lazy(() =>
 function useWorkspaceState(id?: string) {
   const navigate = useNavigate()
   const library = useDocuments(id)
-  const { document } = library
+  const accountId = useSyncExternalStore(
+    subscribeGoogleDriveAuth,
+    getGoogleDriveAccountId,
+    () => undefined,
+  )
+  const driveConnected = Boolean(accountId)
+  const document =
+    library.document && matchesDriveAccount(library.document, accountId)
+      ? library.document
+      : undefined
 
   const documentName = document?.name
   useEffect(() => {
@@ -117,11 +127,6 @@ function useWorkspaceState(id?: string) {
   }, [library.error])
   const [driveIds, setDriveIds] = useState<Set<string>>()
   const driveConnectionPending = useRef(false)
-  const driveConnected = useSyncExternalStore(
-    subscribeGoogleDriveAuth,
-    isGoogleDriveConnected,
-    () => false,
-  )
   const [connectionRevision, setConnectionRevision] = useState(0)
   const saveStatus = useSyncExternalStore(
     subscribeSaveStatus,
@@ -139,7 +144,7 @@ function useWorkspaceState(id?: string) {
     }
   }, [])
   useEffect(() => {
-    if (!driveConnected) {
+    if (!accountId) {
       setDriveLoading(false)
       return
     }
@@ -165,7 +170,7 @@ function useWorkspaceState(id?: string) {
     return () => {
       active = false
     }
-  }, [driveConnected])
+  }, [accountId])
 
   const libraryRef = useRef(library)
   libraryRef.current = library
@@ -315,14 +320,9 @@ function useWorkspaceState(id?: string) {
 
   const disconnectDrive = useCallback(() => {
     setDriveLoading(true)
-    void disconnectGoogleDrive()
+    void disconnectDriveDocuments()
       .then(async () => {
         setDriveIds(new Set())
-        await Promise.all(
-          libraryRef.current.documents
-            .filter((item) => item.drive && !item.drive.dirty)
-            .map((item) => localDocumentStorage.delete(item.id)),
-        )
         if (document?.drive || id?.startsWith('G')) await navigate({ to: '/' })
       })
       .catch((cause: unknown) =>
@@ -405,12 +405,13 @@ function useWorkspaceState(id?: string) {
       library.documents.filter(
         (item) =>
           !item.drive ||
-          (driveConnected && (!driveIds || driveIds.has(item.id))) ||
-          item.id === document?.id ||
-          item.drive.offlineAvailable ||
-          item.drive.dirty,
+          (matchesDriveAccount(item, accountId) &&
+            ((driveConnected && (!driveIds || driveIds.has(item.id))) ||
+              item.id === document?.id ||
+              item.drive.offlineAvailable ||
+              item.drive.dirty)),
       ),
-    [library.documents, driveConnected, driveIds, document?.id],
+    [library.documents, driveConnected, driveIds, document?.id, accountId],
   )
 
   const workspace = useMemo(
