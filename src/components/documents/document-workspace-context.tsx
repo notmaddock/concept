@@ -18,18 +18,19 @@ import { downloadExport, serializeExport } from '#/lib/documents/export'
 import {
   connectGoogleDrive,
   prepareGoogleDriveAuth,
-  disconnectGoogleDrive,
+  getGoogleDriveAccountId,
   isGoogleDriveConnected,
   isGoogleDriveConfigured,
   subscribeGoogleDriveAuth,
 } from '#/lib/documents/drive/auth'
 import {
   refreshDriveDocuments,
+  disconnectDriveDocuments,
   documentStorage,
   setDocumentOfflineAvailable,
 } from '#/lib/documents/document-storage'
+import { matchesDriveAccount } from '#/lib/documents/drive/account'
 import { openGooglePicker } from '#/lib/documents/drive/picker'
-import { localDocumentStorage } from '#/lib/documents/storage'
 import {
   documentSessions,
   getSaveStatus,
@@ -81,7 +82,25 @@ const ChangelogDialog = lazy(() =>
 function useWorkspaceState(id?: string) {
   const navigate = useNavigate()
   const library = useDocuments(id)
-  const { document } = library
+  const accountId = useSyncExternalStore(
+    subscribeGoogleDriveAuth,
+    getGoogleDriveAccountId,
+    () => undefined,
+  )
+  const driveConnected = Boolean(accountId)
+  const [disconnecting, setDisconnecting] = useState(false)
+  // Sign-out changes the editor's connection state before cleanup finishes.
+  // Unmount it instead of opening another session against the same cache.
+  const closingDriveDocument =
+    disconnecting &&
+    !driveConnected &&
+    Boolean(library.document?.drive || id?.startsWith('G'))
+  const document =
+    !closingDriveDocument &&
+    library.document &&
+    matchesDriveAccount(library.document, accountId)
+      ? library.document
+      : undefined
 
   const documentName = document?.name
   useEffect(() => {
@@ -124,11 +143,6 @@ function useWorkspaceState(id?: string) {
   }, [library.error])
   const [driveIds, setDriveIds] = useState<Set<string>>()
   const driveConnectionPending = useRef(false)
-  const driveConnected = useSyncExternalStore(
-    subscribeGoogleDriveAuth,
-    isGoogleDriveConnected,
-    () => false,
-  )
   const driveAvailable = useSyncExternalStore(
     subscribeGoogleDriveAuth,
     isGoogleDriveConfigured,
@@ -151,7 +165,7 @@ function useWorkspaceState(id?: string) {
     }
   }, [])
   useEffect(() => {
-    if (!driveConnected) {
+    if (!accountId) {
       setDriveLoading(false)
       return
     }
@@ -177,7 +191,7 @@ function useWorkspaceState(id?: string) {
     return () => {
       active = false
     }
-  }, [driveConnected])
+  }, [accountId])
 
   useEffect(() => {
     setSaveToDriveOpen(false)
@@ -364,15 +378,15 @@ function useWorkspaceState(id?: string) {
   )
 
   const disconnectDrive = useCallback(() => {
-    setDriveLoading(true)
-    void disconnectGoogleDrive()
-      .then(async () => {
+    setDisconnecting(true)
+    void disconnectDriveDocuments()
+      .then(async ({ cleanupFailed }) => {
         setDriveIds(new Set())
-        await Promise.all(
-          libraryRef.current.documents
-            .filter((item) => item.drive && !item.drive.dirty)
-            .map((item) => localDocumentStorage.delete(item.id)),
-        )
+        if (cleanupFailed)
+          toast.error(
+            'Google Drive disconnected, but some offline copies could not be cleared.',
+            { id: 'document-workspace-error' },
+          )
         if (document?.drive || id?.startsWith('G')) await navigate({ to: '/' })
       })
       .catch((cause: unknown) =>
@@ -383,7 +397,7 @@ function useWorkspaceState(id?: string) {
           { id: 'document-workspace-error' },
         ),
       )
-      .finally(() => setDriveLoading(false))
+      .finally(() => setDisconnecting(false))
   }, [document?.drive, id, navigate])
 
   const saveToDrive = useCallback(() => {
@@ -509,19 +523,20 @@ function useWorkspaceState(id?: string) {
       library.documents.filter(
         (item) =>
           !item.drive ||
-          (driveConnected && (!driveIds || driveIds.has(item.id))) ||
-          item.id === document?.id ||
-          item.drive.offlineAvailable ||
-          item.drive.dirty,
+          (matchesDriveAccount(item, accountId) &&
+            ((driveConnected && (!driveIds || driveIds.has(item.id))) ||
+              item.id === document?.id ||
+              item.drive.offlineAvailable ||
+              item.drive.dirty)),
       ),
-    [library.documents, driveConnected, driveIds, document?.id],
+    [library.documents, driveConnected, driveIds, document?.id, accountId],
   )
 
   const workspace = useMemo(
     () => ({
       document,
       documents,
-      loaded: library.loaded,
+      loaded: library.loaded && !closingDriveDocument,
       error: library.error,
       creating: library.creating,
       createDocument,
@@ -530,7 +545,7 @@ function useWorkspaceState(id?: string) {
       renameDocumentById,
       deleteDocument,
       saveStatus,
-      driveLoading,
+      driveLoading: driveLoading || disconnecting,
       driveConnected,
       openGoogleDrivePicker,
       pickerLoading,
@@ -577,6 +592,8 @@ function useWorkspaceState(id?: string) {
       document,
       documents,
       library.loaded,
+      closingDriveDocument,
+      disconnecting,
       library.error,
       library.creating,
       createDocument,

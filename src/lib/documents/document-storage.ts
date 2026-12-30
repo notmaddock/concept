@@ -24,11 +24,50 @@ import {
   listConceptFiles,
   trashConceptFile,
 } from './drive/api'
+import { assertDriveAccount, matchesDriveAccount } from './drive/account'
+import { disconnectGoogleDrive, getGoogleDriveAccountId } from './drive/auth'
 import { createRealtimeProvider } from './realtime/factory'
 import { normalizeDocumentName } from './limits'
 
+const driveEditors = new Map<string, Set<DocumentPersistence>>()
+
+export async function disconnectDriveDocuments() {
+  const accountId = getGoogleDriveAccountId()
+  if (!accountId)
+    throw new Error('Reconnect Google Drive to verify the current account.')
+  const documents = (await localDocumentStorage.list()).filter(
+    (document) => document.drive && matchesDriveAccount(document, accountId),
+  )
+  // Only close editors included in the flush. A later open must keep its lock.
+  const editors = new Map(
+    [...driveEditors].map(([id, sessions]) => [id, [...sessions]]),
+  )
+  await Promise.all(
+    documents.map(({ id }) =>
+      localDocumentStorage.flushDriveDocument(id, accountId),
+    ),
+  )
+  if (getGoogleDriveAccountId() !== accountId)
+    throw new Error('Google Drive account changed. Try again.')
+  await disconnectGoogleDrive()
+  let cleanupFailed = false
+  for (const { id } of documents) {
+    try {
+      await Promise.all(
+        (editors.get(id) ?? []).map((editor) => editor.destroy()),
+      )
+      await localDocumentStorage.clearDriveCopy(id, accountId)
+    } catch {
+      cleanupFailed = true
+      await localDocumentStorage.retainDriveCopy(id, accountId).catch(() => {})
+    }
+  }
+  return { cleanupFailed }
+}
+
 export async function refreshDriveDocuments() {
   const files = await listConceptFiles()
+  const accountId = getGoogleDriveAccountId()
   const descriptors = files.map((file) => {
     const id = `G${file.id}`
     const isReadOnly = isDriveFileReadOnly(file)
@@ -39,6 +78,7 @@ export async function refreshDriveDocuments() {
       readOnly: isReadOnly,
       drive: {
         fileId: file.id,
+        accountId,
         offlineAvailable: false,
         readOnly: isReadOnly,
       },
@@ -46,17 +86,22 @@ export async function refreshDriveDocuments() {
     return {
       id,
       initial,
-      update: (current: DocumentInfo): DocumentInfo => ({
-        ...current,
-        importing:
-          current.drive?.fileId === file.id ? undefined : current.importing,
-        readOnly: isReadOnly,
-        drive: current.drive
-          ? { ...current.drive, readOnly: isReadOnly }
-          : undefined,
-        name: current.drive?.dirty ? current.name : initial.name,
-        updatedAt: current.drive?.dirty ? current.updatedAt : initial.updatedAt,
-      }),
+      update: (current: DocumentInfo): DocumentInfo => {
+        if (!matchesDriveAccount(current, accountId)) return current
+        return {
+          ...current,
+          importing:
+            current.drive?.fileId === file.id ? undefined : current.importing,
+          readOnly: isReadOnly,
+          drive: current.drive
+            ? { ...current.drive, readOnly: isReadOnly }
+            : undefined,
+          name: current.drive?.dirty ? current.name : initial.name,
+          updatedAt: current.drive?.dirty
+            ? current.updatedAt
+            : initial.updatedAt,
+        }
+      },
     }
   })
   await withAvailableDriveCopyLocks(
@@ -73,6 +118,7 @@ export async function refreshDriveDocuments() {
 
 async function ensureDocument(id: string, resourceKey?: string) {
   const existing = await localDocumentStorage.get(id)
+  if (existing) assertDriveAccount(existing, getGoogleDriveAccountId())
   const staged =
     existing?.importing && existing.drive && id === `G${existing.drive.fileId}`
   if (existing && !staged) {
@@ -97,12 +143,13 @@ async function ensureDocument(id: string, resourceKey?: string) {
     readOnly: isReadOnly,
     drive: {
       fileId: file.id,
+      accountId: getGoogleDriveAccountId(),
       offlineAvailable: false,
       readOnly: isReadOnly,
       resourceKey,
     },
   }
-  return withDriveCopyLock(id, () =>
+  const registered = await withDriveCopyLock(id, () =>
     localDocumentStorage.patch(
       id,
       (current) => {
@@ -118,6 +165,8 @@ async function ensureDocument(id: string, resourceKey?: string) {
       info,
     ),
   )
+  assertDriveAccount(registered, getGoogleDriveAccountId())
+  return registered
 }
 
 export const documentStorage: DocumentStorage = {
@@ -159,6 +208,7 @@ export const documentStorage: DocumentStorage = {
   },
   async delete(id) {
     const info = await localDocumentStorage.get(id)
+    if (info) assertDriveAccount(info, getGoogleDriveAccountId())
     if (info?.drive && !info.readOnly && !info.drive.readOnly) {
       try {
         await trashConceptFile(info.drive.fileId, info.drive.resourceKey)
@@ -216,7 +266,7 @@ function openDocumentSession(id: string, doc: Doc, background = false) {
     )
     await sync.start()
   })()
-  return {
+  const session = {
     whenSynced,
     async setOfflineAvailable(value: boolean) {
       await whenSynced
@@ -228,19 +278,33 @@ function openDocumentSession(id: string, doc: Doc, background = false) {
       await whenSynced
       await local?.flush?.()
     },
-    destroy() {
+    destroy(): Promise<void> {
+      if (closing) return closing
       closed = true
       const stopping = sync?.stop()
-      closing ??= (async () => {
-        await whenSynced.catch(() => {})
-        await stopping
-        await local?.destroy()
-        await contentLock
+      closing = (async () => {
+        try {
+          await whenSynced.catch(() => {})
+          await stopping
+        } finally {
+          await local?.destroy()
+          await contentLock
+        }
         await localDocumentStorage.clearContent(id)
-      })()
+      })().finally(() => {
+        const sessions = driveEditors.get(id)
+        sessions?.delete(session)
+        if (sessions && sessions.size === 0) driveEditors.delete(id)
+      })
       return closing
     },
   }
+  if (!background && id.startsWith('G')) {
+    const sessions = driveEditors.get(id) ?? new Set<DocumentPersistence>()
+    sessions.add(session)
+    driveEditors.set(id, sessions)
+  }
+  return session
 }
 
 export async function downloadDocumentRecoveryCopy(id: string) {

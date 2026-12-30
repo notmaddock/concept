@@ -1,8 +1,11 @@
 import 'fake-indexeddb/auto'
+import { Blob as NodeBlob } from 'node:buffer'
+import { openAssetRepository } from './assets'
 import { IDBDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlText } from 'yjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
+  disconnectDriveDocuments,
   documentStorage,
   downloadDocumentRecoveryCopy,
   refreshDriveDocuments,
@@ -33,10 +36,19 @@ import type { DriveFile } from './drive/api'
 
 const auth = vi.hoisted(() => {
   class AuthRequired extends Error {}
-  return { AuthRequired }
+  return {
+    AuthRequired,
+    disconnect: vi.fn(async () => {}),
+    getAccountId: vi.fn<() => string | undefined>(() => 'account'),
+    prepare: vi.fn(async () => {}),
+  }
 })
 
 vi.mock('./drive/auth', () => ({
+  getGoogleDriveAccountId: auth.getAccountId,
+  disconnectGoogleDrive: auth.disconnect,
+  prepareGoogleDriveAuth: auth.prepare,
+  GoogleDriveAuthError: auth.AuthRequired,
   isGoogleDriveAuthError: (error: unknown) =>
     error instanceof auth.AuthRequired,
   subscribeGoogleDriveAuth: () => () => {},
@@ -83,6 +95,7 @@ let sessions: Array<DocumentPersistence>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  auth.getAccountId.mockReturnValue('account')
   vi.stubGlobal('indexedDB', new IDBFactory())
   docs = []
   sessions = []
@@ -124,6 +137,7 @@ afterEach(async () => {
   for (const session of sessions.reverse()) await session.destroy()
   for (const doc of docs) doc.destroy()
   expect(documentSessions.has(info.id)).toBe(false)
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -219,6 +233,37 @@ it('merges active renames into Yjs and persists dirty metadata without waiting f
   expect(getSaveStatus(info.id).phase).toBe('pending')
 })
 
+it('waits for the account check before reopening a cached Drive file on reload', async () => {
+  await cache({ ...info.drive!, accountId: 'account' })
+  auth.getAccountId.mockReturnValue(undefined)
+  const ready = Promise.withResolvers<void>()
+  auth.prepare.mockImplementationOnce(async () => {
+    await ready.promise
+    auth.getAccountId.mockReturnValue('account')
+  })
+  const { session } = open()
+  await vi.waitFor(() => expect(auth.prepare).toHaveBeenCalledOnce())
+  expect(readConceptFile).not.toHaveBeenCalled()
+  expect(getSaveStatus(info.id).phase).toBe('loading')
+  ready.resolve()
+  await session.whenSynced
+  expect(getSaveStatus(info.id).phase).toBe('synced')
+})
+
+it('does not open a pinned recovery copy if reload restores another account', async () => {
+  await cache({ ...info.drive!, accountId: 'account', offlineAvailable: true })
+  auth.getAccountId.mockReturnValue(undefined)
+  auth.prepare.mockImplementationOnce(async () => {
+    auth.getAccountId.mockReturnValue('other')
+  })
+  const { session } = open()
+  await expect(session.whenSynced).rejects.toThrow(
+    'original Google Drive account',
+  )
+  expect(readConceptFile).not.toHaveBeenCalled()
+  expect(documentSessions.has(info.id)).toBe(false)
+})
+
 it('allows explicitly offline-available cached content to open after authentication expires', async () => {
   await cache({ ...info.drive!, offlineAvailable: true })
   vi.mocked(readConceptFile).mockRejectedValue(
@@ -310,16 +355,19 @@ it('recovers cached changes that persisted before the dirty metadata flag', asyn
   })
 })
 
-function allowEvictionLock() {
+function allowEvictionLock(available = true) {
   vi.stubGlobal('navigator', {
     onLine: true,
     locks: {
       request: vi.fn(
         async (
           _name: string,
-          _options: unknown,
-          task: (lock: object) => Promise<void>,
-        ) => task({}),
+          options: { mode?: string } | (() => Promise<unknown>),
+          task?: (lock: object | null) => Promise<unknown>,
+        ) =>
+          typeof options === 'function'
+            ? options()
+            : task!(available || options.mode === 'shared' ? {} : null),
       ),
     },
   })
@@ -338,12 +386,17 @@ it('evicts clean non-offline content only when it matches the acknowledged check
   })
 })
 
-it('preserves and marks recoverable content when eviction finds an unacknowledged checkpoint', async () => {
+async function cacheUnacknowledgedEdit() {
   const savedRevision = await snapshotRevision(
     await captureSnapshot(info.name, remote),
   )
   remote.getMap('settings').set('unmarked-local-edit', true)
   await cache({ ...info.drive!, dirty: false, savedRevision })
+  return savedRevision
+}
+
+it('preserves and marks recoverable content when eviction finds an unacknowledged checkpoint', async () => {
+  const savedRevision = await cacheUnacknowledgedEdit()
   allowEvictionLock()
   await localDocumentStorage.clearContent(info.id)
   expect(
@@ -352,6 +405,283 @@ it('preserves and marks recoverable content when eviction finds an unacknowledge
   expect(await localDocumentStorage.get(info.id)).toMatchObject({
     drive: { dirty: true, offlineAvailable: false, savedRevision },
   })
+})
+
+it('recovers unacknowledged edits and their account on disconnect even if dirty is false', async () => {
+  const savedRevision = await cacheUnacknowledgedEdit()
+  allowEvictionLock()
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    drive: { dirty: true, savedRevision, accountId: 'account' },
+  })
+  const doc = new Doc()
+  docs.push(doc)
+  const session = localDocumentStorage.open(info.id, doc)
+  sessions.push(session)
+  await session.whenSynced
+  expect(doc.getMap('settings').get('unmarked-local-edit')).toBe(true)
+  expect(trashConceptFile).not.toHaveBeenCalled()
+})
+
+it('leaves an evicted checkpoint clean and removes its registration on disconnect', async () => {
+  await cache()
+  allowEvictionLock()
+  await localDocumentStorage.clearContent(info.id)
+  await localDocumentStorage.clearContent(info.id)
+  expect((await localDocumentStorage.get(info.id))?.drive?.dirty).toBeFalsy()
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.get(info.id)).toBeUndefined()
+})
+
+it('removes never-opened and legacy Drive listings without touching local documents', async () => {
+  await refreshDriveDocuments()
+  await localDocumentStorage.put({
+    ...info,
+    id: 'Glegacy',
+    drive: { fileId: 'legacy', offlineAvailable: false },
+  })
+  const local = await localDocumentStorage.create()
+  allowEvictionLock()
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.list()).toEqual([local])
+  expect(readConceptFile).not.toHaveBeenCalled()
+})
+
+it.each([true, false])(
+  'releases this tab’s current clean Drive editor before disconnect cleanup (pinned: %s)',
+  async (offlineAvailable) => {
+    await cache({ ...info.drive!, offlineAvailable })
+    allowEvictionLock()
+    const { session } = open()
+    await session.whenSynced
+    expect(documentSessions.has(info.id)).toBe(true)
+    await disconnectDriveDocuments()
+    expect(documentSessions.has(info.id)).toBe(false)
+    expect(await localDocumentStorage.get(info.id)).toBeUndefined()
+    expect(await indexedDB.databases()).not.toContainEqual(
+      expect.objectContaining({ name: `concept-document:${info.id}` }),
+    )
+  },
+)
+
+it('keeps edits made in this tab’s editor during sign-out after closing it', async () => {
+  await cache()
+  allowEvictionLock()
+  const { doc, session } = open()
+  await session.whenSynced
+  auth.disconnect.mockImplementationOnce(async () => {
+    doc.getMap('settings').set('editing', 'during sign-out')
+  })
+  await disconnectDriveDocuments()
+  expect(documentSessions.has(info.id)).toBe(false)
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    drive: { dirty: true, accountId: 'account' },
+  })
+  const recovered = new Doc()
+  docs.push(recovered)
+  const reopened = localDocumentStorage.open(info.id, recovered)
+  sessions.push(reopened)
+  await reopened.whenSynced
+  expect(recovered.getMap('settings').get('editing')).toBe('during sign-out')
+})
+
+it('awaits a closing local session without flushing its closed asset repository', async () => {
+  await cache()
+  allowEvictionLock()
+  const doc = new Doc()
+  docs.push(doc)
+  const session = localDocumentStorage.open(info.id, doc)
+  sessions.push(session)
+  await session.whenSynced
+  const flush = vi.spyOn(session, 'flush')
+  const closing = session.destroy()
+  await localDocumentStorage.flushDriveDocument(info.id, 'account')
+  expect(flush).not.toHaveBeenCalled()
+  await closing
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.get(info.id)).toBeUndefined()
+})
+
+it('tags a failed cleanup for recovery and continues with the remaining files', async () => {
+  await cache()
+  const blocked = {
+    ...info,
+    id: 'Gblocked',
+    updatedAt: 2,
+    drive: { fileId: 'blocked', offlineAvailable: false },
+  }
+  await localDocumentStorage.put(blocked)
+  allowEvictionLock()
+  const clear = vi
+    .spyOn(localDocumentStorage, 'clearDriveCopy')
+    .mockRejectedValueOnce(new Error('Blocked'))
+  await expect(disconnectDriveDocuments()).resolves.toEqual({
+    cleanupFailed: true,
+  })
+  expect(clear).toHaveBeenNthCalledWith(1, blocked.id, 'account')
+  expect(await localDocumentStorage.get(blocked.id)).toMatchObject({
+    drive: { dirty: true, accountId: 'account' },
+  })
+  expect(await localDocumentStorage.get(info.id)).toBeUndefined()
+})
+
+it('uses the library name for a blank embedded name when verifying a checkpoint', async () => {
+  remote.getMap('metadata').set('name', '   ')
+  await cache()
+  allowEvictionLock()
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.get(info.id)).toBeUndefined()
+})
+
+it('flushes the active editor before sign-out and preserves an edit made during disconnect', async () => {
+  await cache()
+  allowEvictionLock()
+  const doc = new Doc()
+  docs.push(doc)
+  const session = localDocumentStorage.open(info.id, doc)
+  sessions.push(session)
+  await session.whenSynced
+  const flush = vi.spyOn(session, 'flush')
+  auth.disconnect.mockImplementationOnce(async () => {
+    expect(flush).toHaveBeenCalledOnce()
+    doc.getMap('settings').set('editing', 'during sign-out')
+  })
+  await disconnectDriveDocuments()
+  expect((await localDocumentStorage.get(info.id))?.drive?.dirty).toBe(true)
+  await session.flush?.()
+  expect(doc.getMap('settings').get('editing')).toBe('during sign-out')
+})
+
+it('leaves a new editor opened during sign-out intact', async () => {
+  await cache()
+  allowEvictionLock()
+  auth.disconnect.mockImplementationOnce(async () => {
+    const { session } = open()
+    await session.whenSynced
+  })
+  await disconnectDriveDocuments()
+  expect(documentSessions.has(info.id)).toBe(true)
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    drive: { dirty: true, accountId: 'account' },
+  })
+})
+
+it('keeps the checkpoint when another tab holds the content lock', async () => {
+  await cache()
+  allowEvictionLock(false)
+  await disconnectDriveDocuments()
+  expect(navigator.locks.request).toHaveBeenCalledWith(
+    `concept-content:${info.id}`,
+    { ifAvailable: true },
+    expect.any(Function),
+  )
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    drive: { dirty: true, accountId: 'account' },
+  })
+  expect(await indexedDB.databases()).toContainEqual(
+    expect.objectContaining({ name: `concept-document:${info.id}` }),
+  )
+})
+
+it('leaves the editor connected for recovery if flushing fails', async () => {
+  await cache()
+  allowEvictionLock()
+  const doc = new Doc()
+  docs.push(doc)
+  const session = localDocumentStorage.open(info.id, doc)
+  sessions.push(session)
+  await session.whenSynced
+  vi.spyOn(session, 'flush').mockRejectedValueOnce(new Error('Disk full'))
+  await expect(disconnectDriveDocuments()).rejects.toThrow('Keep this tab open')
+  expect(auth.disconnect).not.toHaveBeenCalled()
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    drive: { dirty: true, accountId: 'account' },
+  })
+  await session.flush?.()
+})
+
+it('removes a verified clean pinned copy, including assets, without touching Drive', async () => {
+  vi.stubGlobal('Blob', NodeBlob)
+  const assets = openAssetRepository(info.id)
+  const blob = new Blob(['saved bytes'])
+  const descriptor = await assets.put(blob)
+  assets.close()
+  const snapshot = await captureSnapshot(info.name, remote)
+  const savedRevision = await snapshotRevision({
+    ...snapshot,
+    assets: [{ descriptor }],
+  })
+  await cache({
+    ...info.drive!,
+    offlineAvailable: true,
+    dirty: false,
+    savedRevision,
+  })
+  allowEvictionLock()
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.get(info.id)).toBeUndefined()
+  expect(await indexedDB.databases()).not.toContainEqual(
+    expect.objectContaining({ name: `concept-document:${info.id}` }),
+  )
+  const reopened = openAssetRepository(info.id)
+  expect(await reopened.list()).toEqual([])
+  reopened.close()
+  expect(trashConceptFile).not.toHaveBeenCalled()
+})
+
+it('removes clean pinned metadata when the database is absent', async () => {
+  await localDocumentStorage.put({
+    ...info,
+    drive: { ...info.drive!, offlineAvailable: true },
+  })
+  allowEvictionLock()
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.get(info.id)).toBeUndefined()
+})
+
+it('retains a corrupt update log without opening a writable Yjs session', async () => {
+  await cache()
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open(`concept-document:${info.id}`)
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      const transaction = db.transaction('updates', 'readwrite')
+      transaction.objectStore('updates').add(new Uint8Array([255]))
+      transaction.oncomplete = () => resolve()
+      transaction.onabort = () => reject(transaction.error)
+      db.close()
+    }
+  })
+  allowEvictionLock()
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    drive: { dirty: true, accountId: 'account' },
+  })
+  expect(await indexedDB.databases()).toContainEqual(
+    expect.objectContaining({ name: `concept-document:${info.id}` }),
+  )
+})
+
+it('preserves the copy when Web Locks are unavailable', async () => {
+  await cache()
+  vi.stubGlobal('navigator', { onLine: true })
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    drive: { dirty: true, accountId: 'account' },
+  })
+})
+
+it('does not overwrite, open or purge another account’s recovery copy', async () => {
+  await cache({ ...info.drive!, dirty: true, accountId: 'other' })
+  const before = await localDocumentStorage.get(info.id)
+  allowEvictionLock()
+  await refreshDriveDocuments()
+  await expect(documentStorage.get(info.id)).rejects.toThrow(
+    'original Google Drive account',
+  )
+  await disconnectDriveDocuments()
+  expect(await localDocumentStorage.get(info.id)).toEqual(before)
 })
 
 it('opens a recovered Drive copy with its pending rename and cached edits intact', async () => {

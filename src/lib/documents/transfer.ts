@@ -8,9 +8,10 @@ import { captureSnapshot, IncompleteAssetsError } from './working'
 import type { DocumentInfo } from './storage'
 import { importConcept } from './concept-file'
 import { localDocumentStorage } from './storage'
+import { assertDriveAccount, matchesDriveAccount } from './drive/account'
+import { getGoogleDriveAccountId, isGoogleDriveConnected } from './drive/auth'
 import { initializeDocument } from './initial-document'
 import { getFileMetadata } from './drive/api'
-import { isGoogleDriveConnected } from './drive/auth'
 
 export interface SelectedDocument {
   file: NormalizedSnapshot
@@ -131,8 +132,13 @@ export const documentSources: Array<DocumentSource> = [
   {
     ...storageLocations.local,
     kind: 'library',
-    list: () => localDocumentStorage.list(),
+    async list() {
+      const documents = await localDocumentStorage.list()
+      const accountId = getGoogleDriveAccountId()
+      return documents.filter((item) => matchesDriveAccount(item, accountId))
+    },
     async read(document, signal) {
+      assertDriveAccount(document, getGoogleDriveAccountId())
       if (document.drive) return previewDriveEntry(document, signal)
       const doc = new Doc()
       const session = localDocumentStorage.open(document.id, doc)

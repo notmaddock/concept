@@ -118,7 +118,11 @@ export async function handleDriveToken(
         ? json({ connected: false, configured: true })
         : reconnect()
     if (sessionRequest)
-      return json({ connected: Boolean(account), configured: true })
+      return json({
+        connected: Boolean(account),
+        configured: true,
+        accountId: account?.id,
+      })
     if (!account) return reconnect()
     const tokens = await auth.api[
       forceRefresh ? 'refreshToken' : 'getAccessToken'
@@ -143,7 +147,7 @@ export async function handleDriveToken(
       expiresAt <= Date.now()
     )
       return reconnect()
-    return json({ accessToken, expiresAt })
+    return json({ accessToken, expiresAt, accountId: account.id })
   } catch (error) {
     if (
       error &&

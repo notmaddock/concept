@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('#/lib/documents/drive/auth', () => ({
   connectGoogleDrive: vi.fn(),
+  getGoogleDriveAccountId: () => 'account',
   isGoogleDriveConnected: () => true,
   isGoogleDriveAuthError: () => false,
   isGoogleDriveConfigured: () => true,

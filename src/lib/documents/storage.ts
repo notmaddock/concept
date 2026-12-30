@@ -10,6 +10,7 @@ export interface DocumentInfo {
   importing?: boolean
   drive?: {
     fileId: string
+    accountId?: string
     offlineAvailable: boolean
     dirty?: boolean
     etag?: string

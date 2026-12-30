@@ -29,6 +29,7 @@ vi.mock('./drive/auth', () => {
     isGoogleDriveAuthError: (error: unknown) => error instanceof AuthRequired,
     subscribeGoogleDriveAuth: () => () => {},
     isGoogleDriveConnected: vi.fn(() => true),
+    getGoogleDriveAccountId: vi.fn(() => 'account'),
   }
 })
 

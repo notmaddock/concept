@@ -4,7 +4,7 @@ import type { ListenerSet } from '#/lib/listener'
 
 const authClient = createAuthClient()
 type SessionState = {
-  connected: boolean
+  accountId?: string
   configured: boolean
   revision: number
   loading?: Promise<void>
@@ -12,7 +12,6 @@ type SessionState = {
 }
 const hot = import.meta.hot?.data as { driveSession?: SessionState } | undefined
 const state: SessionState = hot?.driveSession ?? {
-  connected: false,
   configured: true,
   revision: 0,
   listeners: createListenerSet(),
@@ -40,7 +39,8 @@ export class GoogleDriveAuthError extends Error {
 
 export const isGoogleDriveAuthError = (error: unknown) =>
   error instanceof GoogleDriveAuthError
-export const isGoogleDriveConnected = () => state.connected
+export const isGoogleDriveConnected = () => Boolean(state.accountId)
+export const getGoogleDriveAccountId = () => state.accountId
 export const isGoogleDriveConfigured = () => state.configured
 
 export interface SessionProfile {
@@ -76,7 +76,7 @@ function notify() {
 export function invalidateGoogleDriveSession() {
   ++state.revision
   clearToken()
-  state.connected = false
+  state.accountId = undefined
   notify()
 }
 
@@ -92,21 +92,28 @@ export function prepareGoogleDriveAuth(): Promise<void> {
       if (response.status !== 503 && !response.ok)
         throw new Error('Could not check the Google Drive connection.')
       const data = (await response.json()) as {
+        accountId?: unknown
         connected?: unknown
         configured?: unknown
       }
       if (
         typeof data.connected !== 'boolean' ||
-        typeof data.configured !== 'boolean'
+        typeof data.configured !== 'boolean' ||
+        (data.connected &&
+          (typeof data.accountId !== 'string' || !data.accountId))
       )
         throw new Error('Could not check the Google Drive connection.')
       if (revision !== state.revision) return
-      state.connected = data.connected
-      state.configured = data.configured
-      if (!data.connected) {
+      const accountId =
+        data.connected && typeof data.accountId === 'string'
+          ? data.accountId
+          : undefined
+      if (!accountId || (state.accountId && state.accountId !== accountId)) {
         ++state.revision
         clearToken()
       }
+      state.accountId = accountId
+      state.configured = data.configured
       notify()
     })
     .finally(() => {
@@ -209,11 +216,14 @@ export function getGoogleDriveToken({
     if (!response.ok)
       throw new Error('Google Drive is temporarily unavailable.')
     const data = (await response.json()) as {
+      accountId?: unknown
       accessToken?: unknown
       expiresAt?: unknown
     }
     if (revision !== state.revision) throw new GoogleDriveAuthError()
     if (
+      typeof data.accountId !== 'string' ||
+      !data.accountId ||
       typeof data.accessToken !== 'string' ||
       !data.accessToken ||
       typeof data.expiresAt !== 'number' ||
@@ -221,13 +231,18 @@ export function getGoogleDriveToken({
       data.expiresAt <= Date.now()
     )
       throw new Error('Could not obtain a valid Google Drive access token.')
+    if (state.accountId && state.accountId !== data.accountId) {
+      invalidateGoogleDriveSession()
+      throw new GoogleDriveAuthError(
+        'The Google Drive account changed. Reconnect to continue.',
+      )
+    }
+    const wasConnected = isGoogleDriveConnected()
+    state.accountId = data.accountId
     token = { value: data.accessToken, expiresAt: data.expiresAt }
     refreshRequired = false
     state.configured = true
-    if (!state.connected) {
-      state.connected = true
-      notify()
-    }
+    if (!wasConnected) notify()
     return token.value
   }).finally(() => {
     if (tokenRequest?.promise === promise) tokenRequest = undefined

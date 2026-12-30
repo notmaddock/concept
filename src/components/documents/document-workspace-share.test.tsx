@@ -53,6 +53,7 @@ vi.mock('#/lib/documents/drive/auth', () => ({
   disconnectGoogleDrive: () => mocks.disconnect(),
   isGoogleDriveConnected: () => mocks.connected,
   isGoogleDriveConfigured: () => mocks.configured,
+  getGoogleDriveAccountId: () => (mocks.connected ? 'account' : undefined),
   subscribeGoogleDriveAuth: (listener: () => void) => {
     mocks.listeners.add(listener)
     return () => {

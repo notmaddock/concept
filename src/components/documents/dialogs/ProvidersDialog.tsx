@@ -34,7 +34,9 @@ export function ProvidersDialog({
           <div className="min-w-0 flex-1">
             <p className="font-medium">Google Drive</p>
             <p className="text-xs text-muted-foreground">
-              {connected ? 'Connected' : 'Not connected'}
+              {connected
+                ? 'Disconnecting clears synced offline copies from this browser.'
+                : 'Not connected'}
             </p>
           </div>
           <Button
