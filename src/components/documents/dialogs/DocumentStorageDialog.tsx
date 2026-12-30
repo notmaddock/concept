@@ -71,6 +71,9 @@ export function DocumentStorageDialog({
   const [documents, setDocuments] = useState<Array<DocumentInfo>>([])
   const openSource = sources.find((item) => item.id === sourceId)
   const provider = providers.find((item) => item.id === providerId)
+  const selectedInfo = documents.find(
+    (item) => item.id === selected?.existingId,
+  )
   const review = mode === 'copy' || selected !== null
   const savesDocument = mode === 'copy' || !selected?.existingId
 
@@ -364,8 +367,12 @@ export function DocumentStorageDialog({
                   <dd>{formatFileSize(selected.size)}</dd>
                   <dt className="text-muted-foreground">Origin</dt>
                   <dd className="flex items-center gap-1.5">
-                    {openSource && (
-                      <openSource.icon className="size-3.5 shrink-0" />
+                    {selectedInfo?.drive ? (
+                      <DriveIcon className="size-3.5 shrink-0" />
+                    ) : (
+                      openSource && (
+                        <openSource.icon className="size-3.5 shrink-0" />
+                      )
                     )}
                     {selected.origin}
                   </dd>
@@ -385,7 +392,7 @@ export function DocumentStorageDialog({
             </div>
             {selected.existingId && (
               <p className="text-sm text-muted-foreground">
-                Opens the existing document in {openSource?.label}. Changes
+                Opens the existing document in {selected.origin}. Changes
                 continue to save there.
               </p>
             )}
