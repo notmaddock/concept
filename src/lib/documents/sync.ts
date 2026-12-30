@@ -95,6 +95,13 @@ export function clearSaveStatus(id: string) {
   if (statuses.delete(id)) saveStatusListeners.notify()
 }
 
+const revisionMetadataRequests = new Set<string>()
+export function setRevisionMetadataRequested(id: string, requested: boolean) {
+  if (requested) revisionMetadataRequests.add(id)
+  else revisionMetadataRequests.delete(id)
+  documentSessions.get(id)?.setRevisionMetadataRequested(requested)
+}
+
 export function documentName(doc: Doc, fallback: string) {
   const name = doc.getMap<string>('metadata').get('name')
   return name?.trim() || fallback
@@ -120,6 +127,7 @@ export class DocumentSync {
   private remoteFilename?: string
   private retryCount = 0
   private metadataVersion = 0
+  private revisionMetadataRequested = false
   private unsubscribePublication?: () => void
   private unsubscribeRealtime?: () => void
   private unsubscribeAssets?: () => void
@@ -159,6 +167,7 @@ export class DocumentSync {
     this.dirty = info.drive?.dirty ?? false
     this.etag = info.drive?.etag
     this.remoteFilename = info.drive?.remoteFilename
+    this.revisionMetadataRequested = revisionMetadataRequests.has(info.id)
     this.realtimeProvider = realtime
     if (realtime && !background) {
       realtimeProviders.set(info.id, realtime)
@@ -211,23 +220,33 @@ export class DocumentSync {
       phase === 'reconciling'
     )
       return
+    if (!this.revisionMetadataRequested) return
+    void this.refreshRevisionMetadata()
+  }
+
+  setRevisionMetadataRequested(requested: boolean) {
+    if (this.revisionMetadataRequested === requested) return
+    this.revisionMetadataRequested = requested
+    if (requested) void this.refreshRevisionMetadata()
+  }
+
+  private refreshRevisionMetadata() {
     const version = ++this.metadataVersion
-    const content = this.content()
-    void content
+    return this.content()
       .then(async (snapshot) => ({
+        snapshot,
         revision: await snapshotRevision(snapshot),
-        size:
-          snapshot.update.byteLength +
-          snapshot.assets.reduce(
-            (size, asset) => size + asset.descriptor.byteLength,
-            0,
-          ),
       }))
-      .then(({ revision, size }) => {
+      .then(({ snapshot, revision }) => {
         if (this.stopped || version !== this.metadataVersion) return
         this.setStatus({
           ...this.saveStatus,
-          size,
+          size:
+            snapshot.update.byteLength +
+            snapshot.assets.reduce(
+              (size, asset) => size + asset.descriptor.byteLength,
+              0,
+            ),
           revision,
         })
       })
@@ -928,7 +947,9 @@ export class DocumentSync {
       await (this.info.drive
         ? this.persistMetadata()
         : this.persistence.flush?.())
-    if (!this.background && !documentSessions.has(this.info.id))
-      clearSaveStatus(this.info.id)
+    if (!this.background) {
+      revisionMetadataRequests.delete(this.info.id)
+      if (!documentSessions.has(this.info.id)) clearSaveStatus(this.info.id)
+    }
   }
 }
