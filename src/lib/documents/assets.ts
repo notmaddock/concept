@@ -14,15 +14,23 @@ export interface AssetRecord {
   blob: Blob
 }
 
+type CheckInventory = (inventory: ReadonlyArray<AssetDescriptor>) => void
+
 export interface AssetRepository {
   readonly documentId: string
   readonly closed: boolean
   put: (blob: Blob, signal?: AbortSignal) => Promise<AssetDescriptor>
+  putMany: (
+    blobs: ReadonlyArray<Blob>,
+    checkInventory: CheckInventory,
+    signal?: AbortSignal,
+  ) => Promise<ReadonlyArray<AssetDescriptor>>
   get: (id: AssetId, signal?: AbortSignal) => Promise<Blob | undefined>
   list: () => Promise<ReadonlyArray<AssetDescriptor>>
   importAssets: (
     records: ReadonlyArray<AssetRecord>,
     signal?: AbortSignal,
+    checkInventory?: CheckInventory,
   ) => Promise<ReadonlyArray<AssetDescriptor>>
   pin: (ids: Iterable<AssetId>) => { release: () => void }
   flush: () => Promise<void>
@@ -85,8 +93,20 @@ export async function describeAsset(
   }
 }
 
-interface StoredAsset extends AssetRecord {
+// WebKit's IndexedDB rejects Blob values, so records persist raw bytes and
+// rehydrate a Blob on read. Records written by older versions keep `blob`.
+interface StoredAsset {
   documentId: string
+  descriptor: AssetDescriptor
+  blob?: Blob
+  bytes?: ArrayBuffer
+}
+
+function storedBlob(record: StoredAsset): Blob | undefined {
+  if (record.blob) return record.blob
+  if (record.bytes)
+    return new Blob([record.bytes], { type: record.descriptor.mediaType })
+  return undefined
 }
 
 interface AvailabilityMessage {
@@ -261,12 +281,21 @@ export function openAssetRepository(
   const commit = async (
     records: ReadonlyArray<AssetRecord>,
     signal?: AbortSignal,
+    checkInventory?: CheckInventory,
   ) =>
     withDocumentLock(documentId, async () => {
       ensureOpen(signal)
       await options.assertWritable?.()
       ensureOpen(signal)
       const db = await database(factory, state)
+      ensureOpen(signal)
+      const stored = await Promise.all(
+        records.map(async (record) => ({
+          documentId,
+          descriptor: record.descriptor,
+          bytes: await record.blob.arrayBuffer(),
+        })),
+      )
       ensureOpen(signal)
       const inserted: Array<AssetId> = []
       await new Promise<void>((resolve, reject) => {
@@ -279,15 +308,34 @@ export function openAssetRepository(
         }
         signal?.addEventListener('abort', abort, { once: true })
         const cleanup = () => signal?.removeEventListener('abort', abort)
-        for (const record of records) {
-          const request: IDBRequest<StoredAsset | undefined> = store.get([
-            documentId,
-            record.descriptor.id,
-          ])
-          request.onsuccess = () => {
-            if (request.result) return
-            store.add({ ...record, documentId })
-            inserted.push(record.descriptor.id)
+        // Check the union and add new records in the same transaction, even
+        // across tabs in browsers without Web Locks.
+        const pendingRecords = new Map(
+          stored.map((record) => [record.descriptor.id, record]),
+        )
+        let failure: unknown
+        const request: IDBRequest<StoredAsset[]> = store
+          .index('documentId')
+          .getAll(documentId)
+        request.onsuccess = () => {
+          try {
+            ensureOpen(signal)
+            for (const { descriptor } of request.result)
+              pendingRecords.delete(descriptor.id)
+            checkInventory?.([
+              ...request.result.map((record) => record.descriptor),
+              ...Array.from(
+                pendingRecords.values(),
+                (record) => record.descriptor,
+              ),
+            ])
+            for (const record of pendingRecords.values()) {
+              store.add(record)
+              inserted.push(record.descriptor.id)
+            }
+          } catch (error) {
+            failure = error
+            abort()
           }
         }
         transaction.oncomplete = () => {
@@ -297,7 +345,8 @@ export function openAssetRepository(
         transaction.onabort = transaction.onerror = () => {
           cleanup()
           reject(
-            signal?.reason ??
+            failure ??
+              signal?.reason ??
               transaction.error ??
               new Error('Could not persist assets'),
           )
@@ -311,20 +360,23 @@ export function openAssetRepository(
     get closed() {
       return closed
     },
-    put(blob, signal) {
+    async put(blob, signal) {
+      const [descriptor] = await repository.putMany([blob], () => {}, signal)
+      return descriptor
+    },
+    putMany(blobs, checkInventory, signal) {
       return track(
         (async () => {
-          const descriptor = await describe(blob, signal)
-          await commit(
-            [
-              {
-                descriptor,
-                blob: blob.slice(0, blob.size, descriptor.mediaType),
-              },
-            ],
-            signal,
-          )
-          return descriptor
+          const records: AssetRecord[] = []
+          for (const blob of blobs) {
+            const descriptor = await describe(blob, signal)
+            records.push({
+              descriptor,
+              blob: blob.slice(0, blob.size, descriptor.mediaType),
+            })
+          }
+          await commit(records, signal, checkInventory)
+          return records.map((record) => record.descriptor)
         })(),
       )
     },
@@ -340,7 +392,7 @@ export function openAssetRepository(
             (store) => store.get([documentId, id]),
           )
           ensureOpen(signal)
-          return record?.blob
+          return record ? storedBlob(record) : undefined
         })(),
       )
     },
@@ -360,7 +412,7 @@ export function openAssetRepository(
         })(),
       )
     },
-    importAssets(records, signal) {
+    importAssets(records, signal, checkInventory) {
       return track(
         (async () => {
           ensureOpen(signal)
@@ -386,7 +438,7 @@ export function openAssetRepository(
                 ),
               })
           }
-          await commit(verified, signal)
+          await commit(verified, signal, checkInventory)
           return verified.map((record) => record.descriptor)
         })(),
       )

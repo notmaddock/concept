@@ -1,9 +1,11 @@
-import type { DocumentChange } from './storage'
+import type { DocumentChange, SingleDocumentChange } from './storage'
 
 const listeners = new Set<(change: DocumentChange) => void>()
 let channel: BroadcastChannel | undefined
 
-export function isDocumentChange(value: unknown): value is DocumentChange {
+export function isSingleDocumentChange(
+  value: unknown,
+): value is SingleDocumentChange {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const candidate = value as Record<string, unknown>
   if (candidate.type === 'delete') {
@@ -26,6 +28,17 @@ export function isDocumentChange(value: unknown): value is DocumentChange {
     )
   }
   return false
+}
+
+export function isDocumentChange(value: unknown): value is DocumentChange {
+  if (isSingleDocumentChange(value)) return true
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const candidate = value as Record<string, unknown>
+  if (candidate.type !== 'batch') return false
+  return (
+    Array.isArray(candidate.changes) &&
+    candidate.changes.every((change) => isSingleDocumentChange(change))
+  )
 }
 
 export function subscribeToLibrary(listener: (change: DocumentChange) => void) {

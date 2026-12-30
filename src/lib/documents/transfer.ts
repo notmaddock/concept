@@ -9,13 +9,14 @@ import type { DocumentInfo } from './storage'
 import { importConcept } from './concept-file'
 import { localDocumentStorage } from './storage'
 import { assertDriveAccount, matchesDriveAccount } from './drive/account'
-import { getGoogleDriveAccountId } from './drive/auth'
+import { getGoogleDriveAccountId, isGoogleDriveConnected } from './drive/auth'
 import { initializeDocument } from './initial-document'
+import { getFileMetadata } from './drive/api'
 
 export interface SelectedDocument {
   file: NormalizedSnapshot
   filename: string
-  size: number
+  size?: number
   origin: string
   existingId?: string
   missingAssets?: AssetId[]
@@ -35,7 +36,10 @@ export type DocumentSource = SourceInfo &
     | {
         kind: 'library'
         list: () => Promise<Array<DocumentInfo>>
-        read: (document: DocumentInfo) => Promise<SelectedDocument>
+        read: (
+          document: DocumentInfo,
+          signal?: AbortSignal,
+        ) => Promise<SelectedDocument>
       }
   )
 
@@ -71,6 +75,55 @@ const estimatedPackageSize = (snapshot: NormalizedSnapshot): number => {
   return total
 }
 
+function emptySnapshotUpdate() {
+  const doc = new Doc()
+  const update = encodeStateAsUpdate(doc)
+  doc.destroy()
+  return update
+}
+
+// Drive entries live in the local library only as metadata. Previewing them
+// from metadata alone keeps an uncached file from gaining a seeded IndexedDB
+// root, which startup would later read as unsynced Drive work. Confirming
+// opens the existing id through the Drive-aware session, which downloads the
+// real content.
+async function previewDriveEntry(
+  document: DocumentInfo,
+  signal?: AbortSignal,
+): Promise<SelectedDocument> {
+  const drive = document.drive!
+  let remoteName: string | undefined
+  let size: number | undefined
+  if (isGoogleDriveConnected()) {
+    const metadata = await getFileMetadata(
+      drive.fileId,
+      signal,
+      drive.resourceKey,
+    ).catch((error: unknown) => {
+      if (signal?.aborted) throw error
+      return undefined
+    })
+    remoteName = metadata?.file.name
+    const parsed = Number(metadata?.file.size)
+    if (Number.isFinite(parsed) && parsed >= 0) size = parsed
+  }
+  const name = drive.dirty
+    ? document.name
+    : (remoteName?.replace(/\.concept$/i, '') ?? document.name)
+  return {
+    file: {
+      name,
+      update: emptySnapshotUpdate(),
+      assets: [],
+      requiredFeatures: [],
+    },
+    filename: remoteName ?? drive.remoteFilename ?? `${document.name}.concept`,
+    size,
+    origin: 'Google Drive',
+    existingId: document.id,
+  }
+}
+
 export const documentSources: Array<DocumentSource> = [
   {
     ...storageLocations.device,
@@ -84,16 +137,25 @@ export const documentSources: Array<DocumentSource> = [
       const accountId = getGoogleDriveAccountId()
       return documents.filter((item) => matchesDriveAccount(item, accountId))
     },
-    async read(document) {
+    async read(document, signal) {
       assertDriveAccount(document, getGoogleDriveAccountId())
+      if (document.drive) return previewDriveEntry(document, signal)
       const doc = new Doc()
       const session = localDocumentStorage.open(document.id, doc)
+      let detached: Doc | undefined
       try {
         await session.whenSynced
-        if (!doc.share.has('root')) initializeDocument(doc)
+        // A never-opened local document has no root yet; seed a detached doc so
+        // a cancelled preview never persists a blank paragraph into it.
+        let source = doc
+        if (!doc.share.has('root')) {
+          detached = new Doc()
+          initializeDocument(detached)
+          source = detached
+        }
         let snapshot: NormalizedSnapshot | undefined
         try {
-          snapshot = await captureSnapshot(document.name, doc)
+          snapshot = await captureSnapshot(document.name, source)
           return {
             file: snapshot,
             filename: document.name,
@@ -109,7 +171,7 @@ export const documentSources: Array<DocumentSource> = [
                 ? (error.snapshot as NormalizedSnapshot)
                 : {
                     name: document.name.trim() || 'Untitled document',
-                    update: encodeStateAsUpdate(doc),
+                    update: encodeStateAsUpdate(source),
                     assets: [],
                     requiredFeatures: [],
                   })
@@ -132,6 +194,7 @@ export const documentSources: Array<DocumentSource> = [
         }
       } finally {
         await session.destroy()
+        detached?.destroy()
         doc.destroy()
       }
     },

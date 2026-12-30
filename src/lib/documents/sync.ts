@@ -1,6 +1,8 @@
 import { applyUpdate, Doc, encodeStateAsUpdate } from 'yjs'
 import { toast } from 'sonner'
 import {
+  assertPackageFits,
+  PackageSizeError,
   snapshotRevision,
   writePackage,
   PackageValidationError,
@@ -11,6 +13,7 @@ import {
   documentAssets,
   IncompleteAssetsError,
 } from './working'
+import type { AssetDescriptor } from './assets'
 import { assetRetryPolicy } from './limits'
 import { collectReferences } from './references'
 import { readConcept, decodeUpdate, parseConcept } from './concept-file'
@@ -98,6 +101,13 @@ export function clearSaveStatus(id: string) {
   if (statuses.delete(id)) saveStatusListeners.notify()
 }
 
+const revisionMetadataRequests = new Set<string>()
+export function setRevisionMetadataRequested(id: string, requested: boolean) {
+  if (requested) revisionMetadataRequests.add(id)
+  else revisionMetadataRequests.delete(id)
+  documentSessions.get(id)?.setRevisionMetadataRequested(requested)
+}
+
 export function documentName(doc: Doc, fallback: string) {
   const name = doc.getMap<string>('metadata').get('name')
   return name?.trim() || fallback
@@ -122,7 +132,9 @@ export class DocumentSync {
   private acknowledged?: string
   private remoteFilename?: string
   private retryCount = 0
+  private sizeBlocked = false
   private metadataVersion = 0
+  private revisionMetadataRequested = false
   private unsubscribePublication?: () => void
   private unsubscribeRealtime?: () => void
   private unsubscribeAssets?: () => void
@@ -199,12 +211,17 @@ export class DocumentSync {
 
   private publish(phase: SaveStatus['phase'], error?: string) {
     if (this.isStopped()) return
-    const status = {
+    const requested = !this.background && this.revisionMetadataRequested
+    const status: SaveStatus = {
       ...this.saveStatus,
       phase,
       error,
       etag: this.etag,
       readOnly: this.isReadOnly,
+    }
+    if (!requested) {
+      status.revision = undefined
+      status.size = undefined
     }
     this.setStatus(status)
     if (
@@ -214,23 +231,55 @@ export class DocumentSync {
       phase === 'reconciling'
     )
       return
+    if (!requested) return
+    void this.refreshRevisionMetadata()
+  }
+
+  setRevisionMetadataRequested(requested: boolean) {
+    if (this.background) return
+    if (this.revisionMetadataRequested === requested) return
+    this.revisionMetadataRequested = requested
+    ++this.metadataVersion
+    if (requested) {
+      void this.refreshRevisionMetadata()
+    } else if (
+      this.saveStatus.revision !== undefined ||
+      this.saveStatus.size !== undefined
+    ) {
+      this.setStatus({
+        ...this.saveStatus,
+        revision: undefined,
+        size: undefined,
+      })
+    }
+  }
+
+  private refreshRevisionMetadata() {
+    if (this.background || this.isStopped()) return
+    const phase = this.saveStatus.phase
+    if (
+      phase === 'loading' ||
+      phase === 'saving' ||
+      phase === 'pending' ||
+      phase === 'reconciling'
+    )
+      return
     const version = ++this.metadataVersion
-    const content = this.content()
-    void content
+    return this.content()
       .then(async (snapshot) => ({
+        snapshot,
         revision: await snapshotRevision(snapshot),
-        size:
-          snapshot.update.byteLength +
-          snapshot.assets.reduce(
-            (size, asset) => size + asset.descriptor.byteLength,
-            0,
-          ),
       }))
-      .then(({ revision, size }) => {
+      .then(({ snapshot, revision }) => {
         if (this.stopped || version !== this.metadataVersion) return
         this.setStatus({
           ...this.saveStatus,
-          size,
+          size:
+            snapshot.update.byteLength +
+            snapshot.assets.reduce(
+              (size, asset) => size + asset.descriptor.byteLength,
+              0,
+            ),
           revision,
         })
       })
@@ -259,12 +308,10 @@ export class DocumentSync {
       try {
         await this.download()
       } catch (error) {
-        this.fail(error, false)
-        if (
-          !(this.info.drive.offlineAvailable || this.dirty) ||
-          !hasCachedContent
-        )
-          throw error
+        const keepLocal =
+          (this.info.drive.offlineAvailable || this.dirty) && hasCachedContent
+        this.fail(error, error instanceof PackageSizeError && keepLocal)
+        if (!keepLocal) throw error
       }
     } else if (
       this.doc.getMap<string>('metadata').get('name') !== this.info.name
@@ -310,7 +357,7 @@ export class DocumentSync {
       this.requestUrgentSave()
     })
     this.unsubscribePublication = this.publication?.subscribe(() => {
-      if (this.info.drive && isGoogleDriveConnected()) this.check()
+      if (this.info.drive && isGoogleDriveConnected()) void this.sync(true)
     })
     if (this.info.drive && !this.background) {
       this.unsubscribeLiveCollaboration = subscribeLiveCollaboration(() => {
@@ -331,11 +378,18 @@ export class DocumentSync {
     } else if (this.dirty && !this.isReadOnly) this.schedule()
     window.addEventListener('focus', this.check)
     window.addEventListener('online', this.check)
-    if (!this.background) documentSessions.set(this.info.id, this)
+    if (!this.background) {
+      documentSessions.set(this.info.id, this)
+      this.setRevisionMetadataRequested(
+        revisionMetadataRequests.has(this.info.id),
+      )
+    }
   }
 
   private changed = () => {
     ++this.version
+    ++this.metadataVersion
+    this.sizeBlocked = false
     if (this.isReadOnly) {
       this.runMissingCheckNow()
       return
@@ -353,7 +407,9 @@ export class DocumentSync {
             this.publish('local')
           }
         })
-        .catch((error: unknown) => this.fail(error))
+        .catch((error: unknown) => {
+          if (version === this.version) this.fail(error)
+        })
       return
     }
     const nextName = documentName(this.doc, this.info.name)
@@ -473,7 +529,8 @@ export class DocumentSync {
   }
 
   private schedule() {
-    if (this.stopped || !this.info.drive || this.isReadOnly) return
+    if (this.stopped || !this.info.drive || this.isReadOnly || this.sizeBlocked)
+      return
     clearTimeout(this.idle)
     this.idle = setTimeout(() => {
       void this.sync()
@@ -485,6 +542,7 @@ export class DocumentSync {
   }
 
   private check = () => {
+    if (!this.info.drive || this.sizeBlocked) return
     void this.sync(true)
   }
 
@@ -516,11 +574,6 @@ export class DocumentSync {
     if (parsed.kind !== 'complete')
       throw new IncompleteAssetsError(parsed.missingAssets)
     const incoming = parsed.snapshot
-    await documentAssets(this.doc)?.importAssets(
-      incoming.assets,
-      this.abort.signal,
-    )
-    if (this.isStopped()) return
     // Canonicalize the remote snapshot separately: local edits must never become
     // acknowledged merely because they were present when a download completed.
     const snapshot = new Doc()
@@ -529,13 +582,51 @@ export class DocumentSync {
       const embeddedName = incoming.name
       const remoteName = remote.file.name.replace(/\.concept$/i, '')
       const previousName = this.remoteFilename?.replace(/\.concept$/i, '')
-      const localName = documentName(this.doc, this.info.name)
-      const name =
-        previousName !== undefined &&
-        localName !== previousName &&
-        remoteName === previousName
+      const mergedName = () => {
+        const localName = documentName(this.doc, this.info.name)
+        return previousName !== undefined &&
+          localName !== previousName &&
+          remoteName === previousName
           ? localName
           : remoteName
+      }
+      const checkMerge = (inventory: ReadonlyArray<AssetDescriptor>) => {
+        // Check a disposable merge before either the new bytes or the remote
+        // Yjs changes become part of the local working copy.
+        const merged = new Doc()
+        try {
+          applyUpdate(merged, encodeStateAsUpdate(this.doc))
+          applyUpdate(merged, incoming.update)
+          const name = mergedName()
+          const metadata = merged.getMap<string>('metadata')
+          if (metadata.get('name') !== name) metadata.set('name', name)
+          assertPackageFits(
+            name,
+            encodeStateAsUpdate(merged).byteLength,
+            inventory,
+          )
+        } catch (error) {
+          if (!(error instanceof PackageSizeError)) throw error
+          this.etag = undefined
+          throw new PackageSizeError(
+            'Combining these changes would exceed the package size limit. Download your local changes and split the content into separate documents.',
+          )
+        } finally {
+          merged.destroy()
+        }
+      }
+      const repository = documentAssets(this.doc)
+      if (repository) {
+        await repository.importAssets(
+          incoming.assets,
+          this.abort.signal,
+          checkMerge,
+        )
+      } else {
+        checkMerge([])
+      }
+      if (this.isStopped()) return
+      const name = mergedName()
       applyUpdate(this.doc, incoming.update)
       if (this.doc.getMap<string>('metadata').get('name') !== name) {
         this.doc.getMap<string>('metadata').set('name', name)
@@ -585,14 +676,19 @@ export class DocumentSync {
 
   sync(checkRemote = false): Promise<void> {
     if (this.running) {
-      if (checkRemote) this.reconcileAgain = true
+      if (checkRemote && this.info.drive) this.reconcileAgain = true
       return this.running
     }
-    if (this.stopped || !this.info.drive || (!this.dirty && !checkRemote))
+    if (
+      this.stopped ||
+      (!this.dirty && (!checkRemote || !this.info.drive)) ||
+      (this.info.drive && this.sizeBlocked && !checkRemote)
+    )
       return Promise.resolve()
     clearTimeout(this.idle)
     clearTimeout(this.deadline)
     this.deadline = undefined
+    this.sizeBlocked = false
     this.running = this.run(checkRemote)
       .catch((error: unknown) => this.fail(error))
       .finally(() => {
@@ -613,13 +709,29 @@ export class DocumentSync {
 
   private async run(checkRemote: boolean) {
     this.checkDriveAccount()
+    if (!this.info.drive) {
+      const version = this.version
+      this.publish('saving')
+      try {
+        await this.persistence.flush?.()
+      } catch (error) {
+        if (version === this.version) throw error
+        return
+      }
+      if (this.isStopped()) return
+      if (version === this.version) {
+        this.dirty = false
+        this.publish('local')
+      }
+      return
+    }
     if (checkRemote || !this.etag) {
       const current =
         this.etag && this.acknowledged
           ? await getFileMetadata(
-              this.info.drive!.fileId,
+              this.info.drive.fileId,
               this.abort.signal,
-              this.info.drive!.resourceKey,
+              this.info.drive.resourceKey,
             )
           : undefined
       if (current)
@@ -644,6 +756,7 @@ export class DocumentSync {
       this.publish('saving')
       await this.persistence.flush?.()
       let snapshot
+      let snapshotVersion = this.version
       try {
         snapshot = await captureSnapshot(
           documentName(this.doc, this.info.name),
@@ -654,6 +767,7 @@ export class DocumentSync {
         this.waitingForAssets = true
         this.publish('reconciling')
         await this.download()
+        snapshotVersion = this.version
         snapshot = await captureSnapshot(
           documentName(this.doc, this.info.name),
           this.doc,
@@ -681,13 +795,13 @@ export class DocumentSync {
             : undefined
         this.checkDriveAccount()
         const remote = await updateConceptFile(
-          this.info.drive!.fileId,
+          this.info.drive.fileId,
           name,
           content,
           this.etag!,
           filename,
           this.abort.signal,
-          this.info.drive!.resourceKey,
+          this.info.drive.resourceKey,
         )
         if (this.isStopped()) return
         this.etag = remote.etag
@@ -696,7 +810,7 @@ export class DocumentSync {
         this.publication?.publish({
           protocol: 1,
           storage: 'google-drive',
-          fileId: this.info.drive!.fileId,
+          fileId: this.info.drive.fileId,
           validator: remote.etag,
           revision,
         })
@@ -721,6 +835,11 @@ export class DocumentSync {
         this.publishSyncState()
         return
       } catch (error) {
+        if (
+          error instanceof PackageSizeError &&
+          snapshotVersion !== this.version
+        )
+          continue
         if (!(error instanceof DriveError) || error.status !== 412) throw error
         this.publish('reconciling')
         await this.download()
@@ -734,6 +853,20 @@ export class DocumentSync {
 
   private fail(error: unknown, notify = true) {
     notify &&= this.actionRecovery === 0
+    if (error instanceof PackageSizeError) {
+      this.sizeBlocked = true
+      clearTimeout(this.idle)
+      clearTimeout(this.deadline)
+      this.deadline = undefined
+      clearTimeout(this.missingTimer)
+      this.missingTimer = undefined
+      this.urgent = false
+      this.reconcileAgain = false
+      this.publish('error', error.message)
+      if (notify && !this.stopped)
+        toast.error(error.message, { id: `drive-sync:${this.info.id}` })
+      return
+    }
     if (error instanceof IncompleteAssetsError) {
       this.waitingForAssets = true
       this.publish('missing-assets')
@@ -750,6 +883,7 @@ export class DocumentSync {
       Boolean(this.remoteFilename) &&
       documentName(this.doc, this.info.name) !==
         this.remoteFilename!.replace(/\.concept$/i, '')
+    const localFailure = !this.info.drive
     if (!this.stopped) {
       if (renameFailed) {
         if (
@@ -763,14 +897,18 @@ export class DocumentSync {
       } else if (
         notify &&
         !auth &&
-        (typeof navigator === 'undefined' || navigator.onLine)
+        (localFailure || typeof navigator === 'undefined' || navigator.onLine)
       )
         toast.error(message, {
           id: `drive-sync:${this.info.id}`,
         })
     }
+    const offline =
+      Boolean(this.info.drive) &&
+      typeof navigator !== 'undefined' &&
+      !navigator.onLine
     this.publish(
-      auth ? 'auth-required' : !navigator.onLine ? 'offline' : 'error',
+      auth ? 'auth-required' : offline ? 'offline' : 'error',
       message,
     )
     const retryable =
@@ -795,7 +933,7 @@ export class DocumentSync {
   }
 
   requestUrgentSave() {
-    if (this.stopped || this.isReadOnly) return
+    if (this.stopped || this.isReadOnly || !this.info.drive) return
     this.dirty = true
     if (this.running) this.urgent = true
     else void this.sync()
@@ -853,7 +991,7 @@ export class DocumentSync {
       document.visibilityState === 'hidden'
     )
       return
-    if (this.missingTimer) return
+    if (this.missingTimer || this.sizeBlocked) return
     let required
     try {
       required = collectReferences(encodeStateAsUpdate(this.doc))
@@ -866,6 +1004,7 @@ export class DocumentSync {
         if (
           this.stopped ||
           this.missingTimer ||
+          this.sizeBlocked ||
           !navigator.onLine ||
           document.visibilityState === 'hidden'
         )

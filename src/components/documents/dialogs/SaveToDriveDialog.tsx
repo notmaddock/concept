@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ArrowLeftIcon, FolderIcon } from 'lucide-react'
 import { applyUpdate, Doc, encodeStateAsUpdate } from 'yjs'
-import type { DocumentInfo, DocumentPersistence } from '#/lib/documents/storage'
+import { withDriveCopyLock } from '#/lib/documents/lifecycle-lock'
+import type { DocumentInfo } from '#/lib/documents/storage'
 import type { DriveFileVersion } from '#/lib/documents/drive/api'
 import {
   connectGoogleDrive,
@@ -33,6 +34,39 @@ import {
   DialogHeader,
   DialogTitle,
 } from '#/components/ui/dialog'
+
+function prepareDriveCopy(
+  info: DocumentInfo,
+  doc: Doc,
+  snapshot: NormalizedSnapshot,
+) {
+  return withDriveCopyLock(info.id, async () => {
+    const staged = await localDocumentStorage.patch(
+      info.id,
+      (current) => current,
+      { ...info, importing: true },
+    )
+    if (!staged.importing) return staged
+    const localCopy = new Doc()
+    try {
+      const session = localDocumentStorage.open(info.id, localCopy)
+      try {
+        await session.whenSynced
+        await documentAssets(localCopy)!.importAssets(snapshot.assets)
+        applyUpdate(localCopy, encodeStateAsUpdate(doc))
+        await session.flush?.()
+      } finally {
+        await session.destroy()
+      }
+    } finally {
+      localCopy.destroy()
+    }
+    return localDocumentStorage.patch(info.id, (current) => ({
+      ...current,
+      importing: undefined,
+    }))
+  })
+}
 
 export function SaveToDriveDialog({
   source,
@@ -128,8 +162,6 @@ export function SaveToDriveDialog({
     setPending(true)
     let clone: Doc | undefined
     let captured: NormalizedSnapshot | undefined
-    let session: DocumentPersistence | undefined
-    let localCopy: Doc | undefined
     try {
       if (!saved.current) {
         clone = new Doc()
@@ -181,17 +213,8 @@ export function SaveToDriveDialog({
           dirty: false,
         },
       }
-      await localDocumentStorage.put({ ...info, importing: true })
-      localCopy = new Doc()
-      session = localDocumentStorage.open(info.id, localCopy)
-      await session.whenSynced
-      await documentAssets(localCopy)!.importAssets(snapshot.assets)
-      applyUpdate(localCopy, encodeStateAsUpdate(doc))
-      await session.flush?.()
-      await session.destroy()
-      session = undefined
-      await localDocumentStorage.put(info)
-      onSaved(info)
+      const ready = await prepareDriveCopy(info, doc, snapshot)
+      onSaved(ready)
     } catch (cause) {
       if (
         cause instanceof DriveCreatedFileError &&
@@ -216,9 +239,7 @@ export function SaveToDriveDialog({
       }
       if (isGoogleDriveAuthError(cause)) setConnected(false)
     } finally {
-      await session?.destroy()
       clone?.destroy()
-      localCopy?.destroy()
       pendingRef.current = false
       setPending(false)
     }

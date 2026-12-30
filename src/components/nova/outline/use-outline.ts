@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { $getSelection, $isRangeSelection } from 'lexical'
 import type { EditorState, LexicalEditor } from 'lexical'
-import { $currentHeading, $readOutline, nestOutline } from './outline'
+import { $currentHeading, nestOutline, readOutline } from './outline'
 import type { OutlineHeading, OutlineItem } from './outline'
 
 const emptyOutline: OutlineItem[] = []
@@ -16,7 +16,7 @@ function createOutlineStore(editor: LexicalEditor) {
 
   function refresh(state: EditorState) {
     lastState = state
-    const next = state.read($readOutline)
+    const next = readOutline(state)
     if (
       next.length === headings.length &&
       next.every(

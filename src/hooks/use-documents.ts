@@ -3,10 +3,11 @@ import { toast } from 'sonner'
 import { useNavigate } from '@tanstack/react-router'
 import { documentStorage } from '#/lib/documents/document-storage'
 import { documentHash } from '#/lib/documents/document-url'
+import { normalizeDocumentName, packageLimits } from '#/lib/documents/limits'
 import type {
-  DocumentChange,
   DocumentInfo,
   DocumentStorage,
+  SingleDocumentChange,
 } from '#/lib/documents/storage'
 
 export function useDocuments(
@@ -38,7 +39,7 @@ export function useDocuments(
   useEffect(() => {
     let active = true
     let reading = false
-    const changesDuringRead = new Map<string, DocumentChange>()
+    const changesDuringRead = new Map<string, SingleDocumentChange>()
     const refresh = () => {
       if (reading) return
       reading = true
@@ -79,24 +80,34 @@ export function useDocuments(
         })
     }
     const unsubscribe = storage.subscribe((change) => {
+      const changes = change.type === 'batch' ? change.changes : [change]
+      if (!changes.length) return
       if (reading)
-        changesDuringRead.set(
-          change.type === 'upsert' ? change.document.id : change.id,
-          change,
-        )
-      if (change.type === 'upsert') {
-        setDocuments((items) =>
-          [
-            change.document,
-            ...items.filter((item) => item.id !== change.document.id),
-          ].sort((a, b) => b.updatedAt - a.updatedAt),
-        )
-      } else {
-        setDocuments((items) => items.filter((item) => item.id !== change.id))
-        if (!deletePending.current.has(change.id)) {
-          if (change.id === activeId.current) void navigate({ to: '/' })
+        for (const item of changes)
+          changesDuringRead.set(
+            item.type === 'upsert' ? item.document.id : item.id,
+            item,
+          )
+      const hasUpsert = changes.some((item) => item.type === 'upsert')
+      setDocuments((items) => {
+        const next = new Map(items.map((item) => [item.id, item]))
+        for (const item of changes) {
+          if (item.type === 'upsert') next.set(item.document.id, item.document)
+          else next.delete(item.id)
         }
-      }
+        const list = [...next.values()]
+        return hasUpsert ? list.sort((a, b) => b.updatedAt - a.updatedAt) : list
+      })
+      const net = new Map<string, SingleDocumentChange>()
+      for (const item of changes)
+        net.set(item.type === 'upsert' ? item.document.id : item.id, item)
+      const openId = activeId.current
+      const activeChange = openId === undefined ? undefined : net.get(openId)
+      if (
+        activeChange?.type === 'delete' &&
+        !deletePending.current.has(activeChange.id)
+      )
+        void navigate({ to: '/' })
     })
     refresh()
     window.addEventListener('focus', refresh)
@@ -186,9 +197,17 @@ export function useDocuments(
 
   async function renameDocumentById(documentId: string, name: string) {
     const target = documents.find((item) => item.id === documentId)
-    const trimmedName = name.trim()
-    if (!target || !trimmedName || target.readOnly || target.drive?.readOnly)
+    if (!target || target.readOnly || target.drive?.readOnly) return false
+    const trimmedName = normalizeDocumentName(name)
+    if (trimmedName === undefined) {
+      toast.error(
+        name.trim()
+          ? `Document names are limited to ${packageLimits.nameCharacters} characters.`
+          : 'The document name cannot be blank.',
+        { id: `document-rename:${documentId}` },
+      )
       return false
+    }
     if (trimmedName === target.name) return true
     try {
       const updated = await storage.rename(documentId, trimmedName)
@@ -208,7 +227,8 @@ export function useDocuments(
 
   async function renameDocument(name: string) {
     if (document && !document.readOnly && !document.drive?.readOnly)
-      await renameDocumentById(document.id, name)
+      return renameDocumentById(document.id, name)
+    return false
   }
 
   async function deleteDocument(documentId: string) {

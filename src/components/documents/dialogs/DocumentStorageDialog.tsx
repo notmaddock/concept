@@ -68,9 +68,13 @@ export function DocumentStorageDialog({
   const [recover, setRecover] = useState(false)
   const [name, setName] = useState(source ? `Copy of ${source.name}` : '')
   const revision = useRef(0)
+  const readAbort = useRef<AbortController | null>(null)
   const [documents, setDocuments] = useState<Array<DocumentInfo>>([])
   const openSource = sources.find((item) => item.id === sourceId)
   const provider = providers.find((item) => item.id === providerId)
+  const selectedInfo = documents.find(
+    (item) => item.id === selected?.existingId,
+  )
   const review = mode === 'copy' || selected !== null
   const savesDocument = mode === 'copy' || !selected?.existingId
 
@@ -104,25 +108,37 @@ export function DocumentStorageDialog({
   useEffect(
     () => () => {
       revision.current++
+      readAbort.current?.abort()
     },
     [],
   )
 
   function changeSource(id: string | null) {
     revision.current++
+    readAbort.current?.abort()
     setSelected(null)
     setReading(false)
     setListFailed(false)
     setSourceId(id)
   }
 
-  async function readDocument(read: () => Promise<SelectedDocument>) {
+  function close() {
+    readAbort.current?.abort()
+    onClose()
+  }
+
+  async function readDocument(
+    read: (signal: AbortSignal) => Promise<SelectedDocument>,
+  ) {
     const request = ++revision.current
+    readAbort.current?.abort()
+    const controller = new AbortController()
+    readAbort.current = controller
     setSelected(null)
     setRecover(false)
     setReading(true)
     try {
-      const next = await read()
+      const next = await read(controller.signal)
       if (request === revision.current) {
         setSelected(next)
         setName(next.file.name)
@@ -136,7 +152,7 @@ export function DocumentStorageDialog({
         }
       }
     } catch (cause) {
-      if (request === revision.current)
+      if (request === revision.current && !controller.signal.aborted)
         toast.error(
           cause instanceof Error
             ? cause.message
@@ -172,7 +188,7 @@ export function DocumentStorageDialog({
           .id
       }
       await navigate({ to: '/', hash: documentHash(id) })
-      onClose()
+      close()
     } catch (cause) {
       toast.error(
         cause instanceof Error
@@ -189,7 +205,7 @@ export function DocumentStorageDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !pendingRef.current) onClose()
+        if (!open && !pendingRef.current) close()
       }}
     >
       <DialogContent
@@ -249,7 +265,7 @@ export function DocumentStorageDialog({
                     variant="outline"
                     disabled={drivePickerDisabled}
                     onClick={() => {
-                      onClose()
+                      close()
                       void onOpenDrive()
                     }}
                     className="h-auto justify-start gap-3 rounded-xl p-4 text-left"
@@ -334,7 +350,9 @@ export function DocumentStorageDialog({
                         variant="outline"
                         className="h-auto justify-start rounded-xl p-3 whitespace-normal text-left"
                         onClick={() =>
-                          void readDocument(() => openSource.read(item))
+                          void readDocument((signal) =>
+                            openSource.read(item, signal),
+                          )
                         }
                       >
                         <FileTextIcon />
@@ -360,12 +378,20 @@ export function DocumentStorageDialog({
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
                   <dt className="text-muted-foreground">File</dt>
                   <dd className="break-all">{selected.filename}</dd>
-                  <dt className="text-muted-foreground">Size</dt>
-                  <dd>{formatFileSize(selected.size)}</dd>
+                  {selected.size !== undefined && (
+                    <>
+                      <dt className="text-muted-foreground">Size</dt>
+                      <dd>{formatFileSize(selected.size)}</dd>
+                    </>
+                  )}
                   <dt className="text-muted-foreground">Origin</dt>
                   <dd className="flex items-center gap-1.5">
-                    {openSource && (
-                      <openSource.icon className="size-3.5 shrink-0" />
+                    {selectedInfo?.drive ? (
+                      <DriveIcon className="size-3.5 shrink-0" />
+                    ) : (
+                      openSource && (
+                        <openSource.icon className="size-3.5 shrink-0" />
+                      )
                     )}
                     {selected.origin}
                   </dd>
@@ -385,7 +411,7 @@ export function DocumentStorageDialog({
             </div>
             {selected.existingId && (
               <p className="text-sm text-muted-foreground">
-                Opens the existing document in {openSource?.label}. Changes
+                Opens the existing document in {selected.origin}. Changes
                 continue to save there.
               </p>
             )}
@@ -448,7 +474,7 @@ export function DocumentStorageDialog({
           </div>
         )}
         <DialogFooter>
-          <Button variant="outline" disabled={pending} onClick={onClose}>
+          <Button variant="outline" disabled={pending} onClick={close}>
             Cancel
           </Button>
           {review && (

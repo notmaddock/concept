@@ -12,7 +12,7 @@ import {
   headingFragment,
   headingFromFragment,
 } from '#/lib/documents/document-url'
-import { $readOutline } from './outline'
+import { readOutline } from './outline'
 
 const visited = new WeakMap<LexicalEditor, string>()
 
@@ -64,7 +64,7 @@ export function HeadingNavigationPlugin({
       const destination = headingFromFragment(hash)
       const nextAnchors = new Set<HTMLElement>()
       let target: NodeKey | undefined
-      for (const { key, id } of state.read($readOutline)) {
+      for (const { key, id } of readOutline(state)) {
         const element = editor.getElementByKey(key)
         if (!element) continue
         const fragment = headingFragment(id, window.location)

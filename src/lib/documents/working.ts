@@ -29,15 +29,20 @@ export { IncompleteAssetsError } from './package'
 export async function captureSnapshot(
   name: string,
   doc: Doc,
+  inventory: 'retained' | 'referenced' = 'retained',
 ): Promise<NormalizedSnapshot> {
   const captured = captureDocument(doc, name)
   const repository = documentAssets(doc)
-  const descriptors = repository ? await repository.list() : []
+  const retained = repository ? await repository.list() : []
+  const descriptors =
+    inventory === 'referenced'
+      ? retained.filter((asset) => captured.requiredAssets.has(asset.id))
+      : retained
   const pin = repository?.pin(descriptors.map((descriptor) => descriptor.id))
   try {
     const requiredIds = new Set<AssetId>([
       ...captured.requiredAssets,
-      ...(recoveryAssets.get(doc) ?? []),
+      ...(inventory === 'retained' ? (recoveryAssets.get(doc) ?? []) : []),
     ])
     const available = new Set(descriptors.map((descriptor) => descriptor.id))
     const missing = [...requiredIds].filter((id) => !available.has(id))

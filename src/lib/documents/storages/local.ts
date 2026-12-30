@@ -1,6 +1,7 @@
 import { matchesDriveAccount } from '../drive/account'
 import { withDocumentLock } from '../lifecycle-lock'
 import { publishDocumentChange, subscribeToLibrary } from '../library-channel'
+import { normalizeDocumentName } from '../limits'
 import type { IndexeddbPersistence } from 'y-indexeddb'
 import { encodeStateAsUpdate } from 'yjs'
 import type { Doc } from 'yjs'
@@ -67,6 +68,33 @@ async function query<T>(
 type LocalSession = Required<DocumentPersistence> & {
   contentLock: Promise<void>
   readonly closing: Promise<void> | undefined
+}
+
+function isSameDocument(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => isSameDocument(item, b[index]))
+    )
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const aRecord = a as Record<string, unknown>
+    const bRecord = b as Record<string, unknown>
+    const aKeys = Object.keys(aRecord).filter(
+      (key) => aRecord[key] !== undefined,
+    )
+    const bKeys = Object.keys(bRecord).filter(
+      (key) => bRecord[key] !== undefined,
+    )
+    return (
+      aKeys.length === bKeys.length &&
+      aKeys.every((key) => isSameDocument(aRecord[key], bRecord[key]))
+    )
+  }
+  return false
 }
 
 const activeSessions = new Map<string, Set<LocalSession>>()
@@ -333,6 +361,13 @@ export const localDocumentStorage: DocumentStorage & {
     update: (document: DocumentInfo) => DocumentInfo,
     initial?: DocumentInfo,
   ) => Promise<DocumentInfo>
+  patchMany: (
+    entries: Array<{
+      id: string
+      update: (document: DocumentInfo) => DocumentInfo
+      initial?: DocumentInfo
+    }>,
+  ) => Promise<Array<DocumentInfo>>
   clearContent: (id: string) => Promise<void>
   flushDriveDocument: (id: string, accountId: string) => Promise<void>
   clearDriveCopy: (id: string, accountId: string) => Promise<void>
@@ -356,6 +391,83 @@ export const localDocumentStorage: DocumentStorage & {
   },
   patch: (id, update, initial) =>
     withDocumentLock(id, () => patchDocument(id, update, initial)),
+  async patchMany(entries) {
+    if (!entries.length) return []
+    const grouped = new Map<
+      string,
+      {
+        initial?: DocumentInfo
+        updates: Array<(document: DocumentInfo) => DocumentInfo>
+      }
+    >()
+    for (const entry of entries) {
+      const group = grouped.get(entry.id)
+      if (group) group.updates.push(entry.update)
+      else
+        grouped.set(entry.id, {
+          initial: entry.initial,
+          updates: [entry.update],
+        })
+    }
+    const db = await database()
+    const written = await new Promise<Array<DocumentInfo>>(
+      (resolve, reject) => {
+        const transaction = db.transaction('documents', 'readwrite')
+        const store = transaction.objectStore('documents')
+        const results: Array<DocumentInfo> = []
+        let failure: unknown
+        const fail = (error: unknown) => {
+          failure ??= error
+          transaction.abort()
+        }
+        for (const [id, group] of grouped) {
+          const request: IDBRequest<DocumentInfo | undefined> = store.get(id)
+          request.onsuccess = () => {
+            try {
+              const existing = request.result
+              let current = existing ?? group.initial
+              if (!current) return
+              for (const update of group.updates) current = update(current)
+              if (!existing || !isSameDocument(existing, current)) {
+                store.put(current)
+                results.push(current)
+              }
+            } catch (error) {
+              fail(error)
+            }
+          }
+        }
+        transaction.oncomplete = () => resolve(results)
+        transaction.onabort = () =>
+          reject(
+            failure ??
+              transaction.error ??
+              new Error('Could not update documents'),
+          )
+        transaction.onerror = (event) => {
+          const requestError = (event.target as IDBRequest | null)?.error
+          reject(
+            failure ??
+              requestError ??
+              transaction.error ??
+              new Error('Could not update documents'),
+          )
+        }
+      },
+    )
+    const published = written.filter((document) => !document.importing)
+    if (published.length === 1)
+      publishDocumentChange({ type: 'upsert', document: published[0] })
+    else if (published.length > 1)
+      publishDocumentChange({
+        type: 'batch',
+        changes: published.map((document) => ({
+          type: 'upsert' as const,
+          document,
+        })),
+      })
+    return written
+  },
   clearContent: (id) => evictDriveContent(id),
   async flushDriveDocument(id, accountId) {
     // Flush outside the lifecycle lock: pending asset writes acquire it too.
@@ -395,10 +507,12 @@ export const localDocumentStorage: DocumentStorage & {
     if (!document.importing) publishDocumentChange({ type: 'upsert', document })
     return document
   },
-  rename(id, name) {
+  async rename(id, name) {
+    const normalized = normalizeDocumentName(name)
+    if (normalized === undefined) throw new Error('Invalid document name')
     return this.patch(id, (current) => ({
       ...current,
-      name: name.trim() || 'Untitled document',
+      name: normalized,
       updatedAt: Date.now(),
     }))
   },

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Root } from 'react-dom/client'
 import type { DocumentStorage } from '#/lib/documents/storage'
+import { packageLimits } from '#/lib/documents/limits'
 import { useDocuments } from './use-documents'
 import { toast } from 'sonner'
 
@@ -131,6 +132,11 @@ it('rejects blank names and reports failed renames without changing documents', 
   await mount()
   expect(await actions.renameDocumentById('second', '  ')).toBe(false)
   expect(storage.rename).not.toHaveBeenCalled()
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+    'The document name cannot be blank.',
+    { id: 'document-rename:second' },
+  )
+  vi.mocked(toast.error).mockClear()
   vi.mocked(storage.rename).mockRejectedValue(new Error('Storage unavailable'))
   await act(async () => {
     expect(await actions.renameDocumentById('second', 'New name')).toBe(false)
@@ -143,6 +149,48 @@ it('rejects blank names and reports failed renames without changing documents', 
   )
 })
 
+it('rejects over-length names without persisting them', async () => {
+  await mount()
+  const tooLong = 'x'.repeat(packageLimits.nameCharacters + 1)
+  expect(await actions.renameDocumentById('second', tooLong)).toBe(false)
+  expect(storage.rename).not.toHaveBeenCalled()
+  expect(actions.documents).toEqual([first, second])
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+    `Document names are limited to ${packageLimits.nameCharacters} characters.`,
+    { id: 'document-rename:second' },
+  )
+})
+
+it('accepts names at the character limit', async () => {
+  const atLimit = 'x'.repeat(packageLimits.nameCharacters)
+  vi.mocked(storage.rename).mockResolvedValue({ ...second, name: atLimit })
+  await mount()
+  await act(async () => {
+    expect(await actions.renameDocumentById('second', atLimit)).toBe(true)
+  })
+  expect(storage.rename).toHaveBeenCalledWith('second', atLimit)
+  expect(actions.documents).toEqual([first, { ...second, name: atLimit }])
+})
+
+it('returns the save result when renaming the open document', async () => {
+  vi.mocked(storage.rename).mockResolvedValue({ ...first, name: 'Renamed' })
+  await mount()
+  await act(async () => {
+    expect(await actions.renameDocument('Renamed')).toBe(true)
+  })
+  expect(storage.rename).toHaveBeenCalledWith('first', 'Renamed')
+  expect(actions.document?.name).toBe('Renamed')
+  await act(async () => {
+    expect(await actions.renameDocument('  ')).toBe(false)
+  })
+  expect(actions.document?.name).toBe('Renamed')
+  vi.mocked(storage.rename).mockRejectedValue(new Error('Storage unavailable'))
+  await act(async () => {
+    expect(await actions.renameDocument('Another name')).toBe(false)
+  })
+  expect(actions.document?.name).toBe('Renamed')
+})
+
 it('uses change payloads without rereading the library', async () => {
   await mount()
   const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
@@ -152,6 +200,111 @@ it('uses change payloads without rereading the library', async () => {
   })
   expect(storage.list).toHaveBeenCalledTimes(1)
   expect(actions.documents).toEqual([{ ...first, name: 'Updated' }])
+})
+
+it('applies a batched change event with a single sort instead of one per document', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  const changes = Array.from({ length: 5 }, (_, index) => ({
+    type: 'upsert' as const,
+    document: {
+      id: `bulk-${index}`,
+      name: `Bulk ${index}`,
+      updatedAt: 10 + index,
+    },
+  }))
+  const sortSpy = vi.spyOn(Array.prototype, 'sort')
+  try {
+    await act(async () => listener({ type: 'batch', changes }))
+    expect(sortSpy).toHaveBeenCalledTimes(1)
+    expect(actions.documents.map((item) => item.id)).toEqual([
+      'bulk-4',
+      'bulk-3',
+      'bulk-2',
+      'bulk-1',
+      'bulk-0',
+      'second',
+      'first',
+    ])
+    sortSpy.mockClear()
+    await act(async () => {
+      for (const change of changes) listener(change)
+    })
+    expect(sortSpy).toHaveBeenCalledTimes(5)
+  } finally {
+    sortSpy.mockRestore()
+  }
+})
+
+it('applies deletes inside a batch and closes the open document', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  await act(async () =>
+    listener({
+      type: 'batch',
+      changes: [
+        { type: 'upsert', document: { ...second, name: 'Moved up' } },
+        { type: 'delete', id: first.id },
+      ],
+    }),
+  )
+  expect(actions.documents).toEqual([{ ...second, name: 'Moved up' }])
+  expect(navigate).toHaveBeenCalledWith({ to: '/' })
+})
+
+it('does not navigate when a batch re-upserts the open document after deleting it', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  await act(async () =>
+    listener({
+      type: 'batch',
+      changes: [
+        { type: 'delete', id: first.id },
+        { type: 'upsert', document: { ...first, name: 'Back again' } },
+      ],
+    }),
+  )
+  expect(navigate).not.toHaveBeenCalled()
+  expect(actions.document).toEqual({ ...first, name: 'Back again' })
+})
+
+it('navigates once when a batch deletes the open document repeatedly', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  await act(async () =>
+    listener({
+      type: 'batch',
+      changes: [
+        { type: 'delete', id: first.id },
+        { type: 'delete', id: first.id },
+      ],
+    }),
+  )
+  expect(navigate).toHaveBeenCalledTimes(1)
+  expect(navigate).toHaveBeenCalledWith({ to: '/' })
+  expect(actions.document).toBeUndefined()
+})
+
+it('ignores empty batches and skips sorting for delete-only batches', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  const sortSpy = vi.spyOn(Array.prototype, 'sort')
+  try {
+    await act(async () => listener({ type: 'batch', changes: [] }))
+    expect(sortSpy).not.toHaveBeenCalled()
+    expect(actions.documents).toEqual([first, second])
+    await act(async () =>
+      listener({
+        type: 'batch',
+        changes: [{ type: 'delete', id: second.id }],
+      }),
+    )
+    expect(sortSpy).not.toHaveBeenCalled()
+    expect(actions.documents).toEqual([first])
+    expect(navigate).not.toHaveBeenCalled()
+  } finally {
+    sortSpy.mockRestore()
+  }
 })
 
 it('preserves changes received while a library reconciliation is in flight', async () => {

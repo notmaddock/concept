@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Button } from '#/components/ui/button'
 import { Input } from '#/components/ui/input'
+import { normalizeDocumentName, packageLimits } from '#/lib/documents/limits'
 import {
   Dialog,
   DialogContent,
@@ -23,11 +24,11 @@ export function RenameDocumentDialog({
   const pendingRef = useRef(false)
 
   async function save() {
-    if (pendingRef.current || !value.trim()) return
+    if (pendingRef.current || normalizeDocumentName(value) === undefined) return
     pendingRef.current = true
     setPending(true)
     try {
-      if (await onRename(value.trim())) onClose()
+      if (await onRename(value)) onClose()
     } catch {
       // Rename failures are reported via toast by the caller.
     } finally {
@@ -60,7 +61,7 @@ export function RenameDocumentDialog({
               value={value}
               onChange={(event) => setValue(event.target.value)}
               onFocus={(event) => event.target.select()}
-              maxLength={1000}
+              maxLength={packageLimits.nameCharacters}
               disabled={pending}
             />
           </label>
@@ -73,7 +74,10 @@ export function RenameDocumentDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={pending || !value.trim()}>
+            <Button
+              type="submit"
+              disabled={pending || normalizeDocumentName(value) === undefined}
+            >
               {pending ? 'Saving…' : 'Save'}
             </Button>
           </DialogFooter>

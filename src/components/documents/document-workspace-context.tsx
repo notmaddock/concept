@@ -13,12 +13,14 @@ import { toast } from 'sonner'
 import { DocumentWorkspaceContext } from './document-workspace-store'
 import { documentHash } from '#/lib/documents/document-url'
 import { downloadConcept } from '#/lib/documents/concept-file'
+import { PackageSizeError } from '#/lib/documents/package'
 import { downloadExport, serializeExport } from '#/lib/documents/export'
 import {
   connectGoogleDrive,
   prepareGoogleDriveAuth,
   getGoogleDriveAccountId,
   isGoogleDriveConnected,
+  isGoogleDriveConfigured,
   subscribeGoogleDriveAuth,
 } from '#/lib/documents/drive/auth'
 import {
@@ -32,6 +34,7 @@ import { openGooglePicker } from '#/lib/documents/drive/picker'
 import {
   documentSessions,
   getSaveStatus,
+  setRevisionMetadataRequested,
   subscribeSaveStatus,
 } from '#/lib/documents/sync'
 import type { ReactNode } from 'react'
@@ -117,6 +120,10 @@ function useWorkspaceState(id?: string) {
   const [pageSetupOpen, setPageSetupOpen] = useState(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
+  const [shareDriveFileId, setShareDriveFileId] = useState<string>()
+  const shareDriveFileIdRef = useRef<string | undefined>(undefined)
+  shareDriveFileIdRef.current = shareDriveFileId
+  const shareAfterSaveRef = useRef(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [changelogOpen, setChangelogOpen] = useState(false)
   const [changelogUnseen, setChangelogUnseen] = useState(false)
@@ -136,6 +143,11 @@ function useWorkspaceState(id?: string) {
   }, [library.error])
   const [driveIds, setDriveIds] = useState<Set<string>>()
   const driveConnectionPending = useRef(false)
+  const driveAvailable = useSyncExternalStore(
+    subscribeGoogleDriveAuth,
+    isGoogleDriveConfigured,
+    () => false,
+  )
   const [connectionRevision, setConnectionRevision] = useState(0)
   const saveStatus = useSyncExternalStore(
     subscribeSaveStatus,
@@ -180,6 +192,15 @@ function useWorkspaceState(id?: string) {
       active = false
     }
   }, [accountId])
+
+  useEffect(() => {
+    setSaveToDriveOpen(false)
+    shareAfterSaveRef.current = false
+    const savedTarget = shareDriveFileIdRef.current
+    if (savedTarget && id === `G${savedTarget}`) return
+    setShareOpen(false)
+    setShareDriveFileId(undefined)
+  }, [id])
 
   const libraryRef = useRef(library)
   libraryRef.current = library
@@ -279,15 +300,44 @@ function useWorkspaceState(id?: string) {
   }, [document])
 
   const downloadDocument = useCallback(async () => {
+    const doc = documentRef.current
+    if (!document || !doc) {
+      toast.error(
+        'Open a document and wait for it to load before downloading.',
+        { id: 'document-workspace-error' },
+      )
+      return
+    }
     try {
-      if (!document || !documentRef.current)
-        throw new Error(
-          'Open a document and wait for it to load before downloading.',
-        )
-      const source = { name: document.name, doc: documentRef.current }
       await documentSessions.get(document.id)?.recoverAssets()
-      await downloadConcept(source.name, source.doc)
+      await downloadConcept(document.name, doc)
     } catch (cause) {
+      if (cause instanceof PackageSizeError) {
+        toast.error('This document is too large to download.', {
+          id: 'document-workspace-error',
+          description:
+            'A compact copy omits unused assets and leaves the original unchanged.',
+          action: {
+            label: 'Download compact copy',
+            onClick: () => {
+              if (doc.isDestroyed || documentRef.current !== doc) {
+                toast.error('Reopen the document to download a compact copy.')
+                return
+              }
+              void downloadConcept(document.name, doc, 'compact').catch(
+                (error: unknown) => {
+                  toast.error(
+                    error instanceof Error
+                      ? error.message
+                      : 'Could not download a compact copy.',
+                  )
+                },
+              )
+            },
+          },
+        })
+        return
+      }
       toast.error(
         cause instanceof Error
           ? cause.message
@@ -350,11 +400,43 @@ function useWorkspaceState(id?: string) {
       .finally(() => setDisconnecting(false))
   }, [document?.drive, id, navigate])
 
-  const saveToDrive = useCallback(() => setSaveToDriveOpen(true), [])
+  const saveToDrive = useCallback(() => {
+    shareAfterSaveRef.current = false
+    setSaveToDriveOpen(true)
+  }, [])
+
+  const onSaveToDriveOpenChange = useCallback((open: boolean) => {
+    setSaveToDriveOpen(open)
+    if (!open) shareAfterSaveRef.current = false
+  }, [])
+
+  const copyToCloud = useCallback(() => {
+    if (!document || !documentRef.current) {
+      toast.error(
+        'Open a document and wait for it to load before making a copy.',
+        { id: 'document-workspace-error' },
+      )
+      return
+    }
+    if (driveAvailable) {
+      shareAfterSaveRef.current = true
+      setSaveToDriveOpen(true)
+    } else {
+      void downloadDocument()
+    }
+  }, [document, driveAvailable, downloadDocument])
 
   const onDriveSaved = useCallback(
     async (savedId: string) => {
+      const offerShare = shareAfterSaveRef.current
+      shareAfterSaveRef.current = false
       setSaveToDriveOpen(false)
+      if (offerShare) {
+        setShareDriveFileId(
+          savedId.startsWith('G') ? savedId.slice(1) : undefined,
+        )
+        setShareOpen(true)
+      }
       await navigate({ to: '/', hash: documentHash(savedId) })
       setDriveLoading(true)
       try {
@@ -376,6 +458,21 @@ function useWorkspaceState(id?: string) {
   const syncNow = useCallback(() => {
     void documentSessions.get(document?.id ?? '')?.sync(true)
   }, [document?.id])
+
+  const [revisionMetadataOpen, setRevisionMetadataOpen] = useState(false)
+  const requestRevisionMetadata = useCallback((open: boolean) => {
+    setRevisionMetadataOpen(open)
+  }, [])
+  useEffect(() => {
+    if (!document?.id) {
+      setRevisionMetadataOpen(false)
+      return
+    }
+    setRevisionMetadataRequested(document.id, revisionMetadataOpen)
+    return () => {
+      setRevisionMetadataRequested(document.id, false)
+    }
+  }, [document?.id, revisionMetadataOpen])
 
   const setOfflineAvailable = useCallback(
     (value: boolean) => {
@@ -399,7 +496,14 @@ function useWorkspaceState(id?: string) {
     setChangelogUnseen(false)
     setChangelogOpen(true)
   }, [])
-  const shareDocument = useCallback(() => setShareOpen(true), [])
+  const shareDocument = useCallback(() => {
+    setShareDriveFileId(undefined)
+    setShareOpen(true)
+  }, [])
+  const onShareOpenChange = useCallback((open: boolean) => {
+    setShareOpen(open)
+    if (!open) setShareDriveFileId(undefined)
+  }, [])
   const openPageSetup = useCallback(() => setPageSetupOpen(true), [])
   const importDocument = useCallback((format: ImportFormat) => {
     setFileAction(format)
@@ -450,9 +554,12 @@ function useWorkspaceState(id?: string) {
       connectDrive,
       saveToDrive,
       saveToDriveOpen,
-      onSaveToDriveOpenChange: setSaveToDriveOpen,
+      onSaveToDriveOpenChange,
       onDriveSaved,
+      copyToCloud,
+      driveAvailable,
       syncNow,
+      requestRevisionMetadata,
       setOfflineAvailable,
       enabled: Boolean(document),
       documentRef,
@@ -466,8 +573,9 @@ function useWorkspaceState(id?: string) {
       changelogUnseen,
       showChangelog,
       shareOpen,
-      onShareOpenChange: setShareOpen,
+      onShareOpenChange,
       shareDocument,
+      shareDriveFileId,
       pageSetupOpen,
       onPageSetupOpenChange: setPageSetupOpen,
       outlineOpen,
@@ -503,8 +611,12 @@ function useWorkspaceState(id?: string) {
       connectDrive,
       saveToDrive,
       saveToDriveOpen,
+      onSaveToDriveOpenChange,
       onDriveSaved,
+      copyToCloud,
+      driveAvailable,
       syncNow,
+      requestRevisionMetadata,
       setOfflineAvailable,
       detailsOpen,
       showDetails,
@@ -512,7 +624,9 @@ function useWorkspaceState(id?: string) {
       changelogUnseen,
       showChangelog,
       shareOpen,
+      onShareOpenChange,
       shareDocument,
+      shareDriveFileId,
       pageSetupOpen,
       outlineOpen,
       openDocument,
@@ -577,8 +691,10 @@ export function DocumentWorkspaceProvider({
           <DocumentShareDialog
             open={workspace.shareOpen}
             onOpenChange={workspace.onShareOpenChange}
-            onCopy={workspace.copyDocument}
-            driveFileId={document?.drive?.fileId}
+            onSaveToDrive={workspace.copyToCloud}
+            onDownload={workspace.downloadDocument}
+            driveAvailable={workspace.driveAvailable}
+            driveFileId={workspace.shareDriveFileId ?? document?.drive?.fileId}
           />
         )}
         {fileAction && (
