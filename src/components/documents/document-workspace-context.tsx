@@ -100,6 +100,8 @@ function useWorkspaceState(id?: string) {
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [shareDriveFileId, setShareDriveFileId] = useState<string>()
+  const shareDriveFileIdRef = useRef<string | undefined>(undefined)
+  shareDriveFileIdRef.current = shareDriveFileId
   const shareAfterSaveRef = useRef(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [changelogOpen, setChangelogOpen] = useState(false)
@@ -125,7 +127,11 @@ function useWorkspaceState(id?: string) {
     isGoogleDriveConnected,
     () => false,
   )
-  const driveAvailable = isGoogleDriveConfigured()
+  const driveAvailable = useSyncExternalStore(
+    subscribeGoogleDriveAuth,
+    isGoogleDriveConfigured,
+    () => false,
+  )
   const [connectionRevision, setConnectionRevision] = useState(0)
   const saveStatus = useSyncExternalStore(
     subscribeSaveStatus,
@@ -170,6 +176,15 @@ function useWorkspaceState(id?: string) {
       active = false
     }
   }, [driveConnected])
+
+  useEffect(() => {
+    setSaveToDriveOpen(false)
+    shareAfterSaveRef.current = false
+    const savedTarget = shareDriveFileIdRef.current
+    if (savedTarget && id === `G${savedTarget}`) return
+    setShareOpen(false)
+    setShareDriveFileId(undefined)
+  }, [id])
 
   const libraryRef = useRef(library)
   libraryRef.current = library
@@ -340,7 +355,10 @@ function useWorkspaceState(id?: string) {
       .finally(() => setDriveLoading(false))
   }, [document?.drive, id, navigate])
 
-  const saveToDrive = useCallback(() => setSaveToDriveOpen(true), [])
+  const saveToDrive = useCallback(() => {
+    shareAfterSaveRef.current = false
+    setSaveToDriveOpen(true)
+  }, [])
 
   const onSaveToDriveOpenChange = useCallback((open: boolean) => {
     setSaveToDriveOpen(open)
@@ -348,13 +366,20 @@ function useWorkspaceState(id?: string) {
   }, [])
 
   const copyToCloud = useCallback(() => {
-    if (isGoogleDriveConfigured()) {
+    if (!document || !documentRef.current) {
+      toast.error(
+        'Open a document and wait for it to load before making a copy.',
+        { id: 'document-workspace-error' },
+      )
+      return
+    }
+    if (driveAvailable) {
       shareAfterSaveRef.current = true
       setSaveToDriveOpen(true)
     } else {
       void downloadDocument()
     }
-  }, [downloadDocument])
+  }, [document, driveAvailable, downloadDocument])
 
   const onDriveSaved = useCallback(
     async (savedId: string) => {
@@ -411,7 +436,10 @@ function useWorkspaceState(id?: string) {
     setChangelogUnseen(false)
     setChangelogOpen(true)
   }, [])
-  const shareDocument = useCallback(() => setShareOpen(true), [])
+  const shareDocument = useCallback(() => {
+    setShareDriveFileId(undefined)
+    setShareOpen(true)
+  }, [])
   const onShareOpenChange = useCallback((open: boolean) => {
     setShareOpen(open)
     if (!open) setShareDriveFileId(undefined)

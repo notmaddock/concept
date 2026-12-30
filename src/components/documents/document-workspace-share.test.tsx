@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
+import { toast } from 'sonner'
 import { Doc } from 'yjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { DocumentInfo } from '#/lib/documents/storage'
@@ -31,7 +32,7 @@ const mocks = vi.hoisted(() => ({
   document: undefined as DocumentInfo | undefined,
   status: { phase: 'local' as const },
   saveToDriveProps: undefined as
-    { onSaved: (info: DocumentInfo) => void } | undefined,
+    { onSaved: (info: DocumentInfo) => void; onClose: () => void } | undefined,
   storageDialogProps: undefined as { mode: string } | undefined,
 }))
 
@@ -91,7 +92,10 @@ vi.mock('#/lib/documents/concept-file', async (importOriginal) => {
 vi.mock('./dialogs/SaveToDriveDialog', async () => {
   const { createElement } = await import('react')
   return {
-    SaveToDriveDialog: (props: { onSaved: (info: DocumentInfo) => void }) => {
+    SaveToDriveDialog: (props: {
+      onSaved: (info: DocumentInfo) => void
+      onClose: () => void
+    }) => {
       mocks.saveToDriveProps = props
       return createElement('div', { 'data-testid': 'save-to-drive-dialog' })
     },
@@ -146,19 +150,29 @@ afterEach(async () => {
   expect(mocks.listeners.size).toBe(0)
 })
 
-async function render() {
+async function renderAt(id: string) {
   function Harness() {
     workspace = useDocumentWorkspace()
     return null
   }
   await act(async () => {
     root.render(
-      <DocumentWorkspaceProvider id="local-1">
+      <DocumentWorkspaceProvider id={id}>
         <Harness />
       </DocumentWorkspaceProvider>,
     )
     await Promise.resolve()
   })
+}
+
+async function render() {
+  await renderAt('local-1')
+}
+
+function findButton(label: string) {
+  return Array.from(document.querySelectorAll('button')).find(
+    (item) => item.textContent.trim() === label,
+  )
 }
 
 async function openShare() {
@@ -171,9 +185,7 @@ async function openShare() {
 }
 
 async function clickButton(label: string) {
-  const button = Array.from(document.querySelectorAll('button')).find(
-    (item) => item.textContent.trim() === label,
-  )
+  const button = findButton(label)
   expect(button, `button "${label}"`).toBeDefined()
   await act(async () => {
     button?.click()
@@ -279,4 +291,162 @@ it('offers a native download instead of a local duplicate when Drive is unavaila
   expect(mocks.storageDialogProps).toBeUndefined()
   expect(document.querySelector('[data-testid="storage-dialog"]')).toBeNull()
   expect(document.body.textContent).not.toContain('Sharing is unavailable')
+})
+
+async function saveFromShare(savedId = 'Gnewfile', fileId = 'newfile') {
+  await openShare()
+  await clickButton('Save to Google Drive')
+  await waitForAct(() => {
+    expect(mocks.saveToDriveProps).toBeDefined()
+  })
+  await act(async () => {
+    mocks.saveToDriveProps?.onSaved({
+      id: savedId,
+      name: 'Local Doc',
+      updatedAt: 2,
+      drive: { fileId, offlineAvailable: false, dirty: false },
+    })
+    await Promise.resolve()
+  })
+}
+
+it('does not offer sharing after cancelling a Save to Drive opened from Share', async () => {
+  await render()
+  await act(async () => {
+    workspace.documentRef.current = new Doc()
+  })
+  await openShare()
+  await clickButton('Save to Google Drive')
+  await waitForAct(() => {
+    expect(mocks.saveToDriveProps).toBeDefined()
+  })
+  await act(async () => {
+    mocks.saveToDriveProps?.onClose()
+    await Promise.resolve()
+  })
+  expect(workspace.saveToDriveOpen).toBe(false)
+  expect(
+    document.querySelector('[data-testid="save-to-drive-dialog"]'),
+  ).toBeNull()
+
+  await act(async () => {
+    workspace.saveToDrive()
+  })
+  await waitForAct(() => {
+    expect(mocks.saveToDriveProps).toBeDefined()
+  })
+  await act(async () => {
+    mocks.saveToDriveProps?.onSaved({
+      id: 'Gplain',
+      name: 'Local Doc',
+      updatedAt: 2,
+      drive: { fileId: 'plain', offlineAvailable: false, dirty: false },
+    })
+    await Promise.resolve()
+  })
+  expect(mocks.navigate).toHaveBeenCalledWith({ to: '/', hash: 'Gplain' })
+  expect(workspace.shareOpen).toBe(false)
+  expect(workspace.shareDriveFileId).toBeUndefined()
+})
+
+it('clears the saved Drive file override when the post-save Share dialog closes', async () => {
+  await render()
+  await act(async () => {
+    workspace.documentRef.current = new Doc()
+  })
+  await saveFromShare()
+  expect(workspace.shareOpen).toBe(true)
+  expect(workspace.shareDriveFileId).toBe('newfile')
+
+  await clickButton('Close')
+  expect(workspace.shareOpen).toBe(false)
+  expect(workspace.shareDriveFileId).toBeUndefined()
+})
+
+it('resets Save to Drive and post-save Share state when switching documents', async () => {
+  await render()
+  await act(async () => {
+    workspace.documentRef.current = new Doc()
+  })
+  await openShare()
+  await clickButton('Save to Google Drive')
+  await waitForAct(() => {
+    expect(mocks.saveToDriveProps).toBeDefined()
+  })
+
+  mocks.documents = [
+    { id: 'local-1', name: 'Local Doc', updatedAt: 1 },
+    { id: 'local-2', name: 'Other Doc', updatedAt: 2 },
+  ]
+  mocks.document = mocks.documents[1]
+  await renderAt('local-2')
+  expect(workspace.saveToDriveOpen).toBe(false)
+  expect(
+    document.querySelector('[data-testid="save-to-drive-dialog"]'),
+  ).toBeNull()
+
+  await saveFromShare()
+  expect(workspace.shareOpen).toBe(true)
+  expect(workspace.shareDriveFileId).toBe('newfile')
+
+  await renderAt('Gnewfile')
+  expect(workspace.shareOpen).toBe(true)
+  expect(workspace.shareDriveFileId).toBe('newfile')
+
+  await renderAt('local-1')
+  expect(workspace.shareOpen).toBe(false)
+  expect(workspace.shareDriveFileId).toBeUndefined()
+})
+
+it('routes to Save to Google Drive when configured but disconnected and reacts to async configured changes', async () => {
+  mocks.connected = false
+  await render()
+  await act(async () => {
+    workspace.documentRef.current = new Doc()
+  })
+  await openShare()
+  await clickButton('Save to Google Drive')
+  await waitForAct(() => {
+    expect(mocks.saveToDriveProps).toBeDefined()
+  })
+  await act(async () => {
+    mocks.saveToDriveProps?.onClose()
+    await Promise.resolve()
+  })
+
+  await openShare()
+  expect(findButton('Save to Google Drive')).toBeDefined()
+  await act(async () => {
+    mocks.configured = false
+    for (const listener of mocks.listeners) listener()
+  })
+  await waitForAct(() => {
+    expect(findButton('Download a copy')).toBeDefined()
+  })
+  expect(findButton('Save to Google Drive')).toBeUndefined()
+
+  const doc = workspace.documentRef.current
+  await clickButton('Download a copy')
+  await waitForAct(() => {
+    expect(mocks.download).toHaveBeenCalledWith('Local Doc', doc)
+  })
+  expect(workspace.saveToDriveOpen).toBe(false)
+})
+
+it('reports an error instead of opening Save to Drive while the document is still loading', async () => {
+  const toastError = vi.spyOn(toast, 'error').mockImplementation(() => '')
+  await render()
+  await openShare()
+  await clickButton('Save to Google Drive')
+
+  expect(toastError).toHaveBeenCalledWith(
+    'Open a document and wait for it to load before making a copy.',
+    { id: 'document-workspace-error' },
+  )
+  expect(workspace.saveToDriveOpen).toBe(false)
+  expect(mocks.saveToDriveProps).toBeUndefined()
+  expect(
+    document.querySelector('[data-testid="save-to-drive-dialog"]'),
+  ).toBeNull()
+  expect(mocks.download).not.toHaveBeenCalled()
 })
