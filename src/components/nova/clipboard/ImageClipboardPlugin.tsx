@@ -55,6 +55,14 @@ export function ImageClipboardPlugin() {
           ? error.message
           : 'Could not transfer clipboard content.',
       )
+    const reportPreservedCut = (error: unknown) =>
+      report(
+        new Error(
+          `The cut failed and the selection was kept: ${
+            error instanceof Error ? error.message : 'clipboard transfer failed'
+          }`,
+        ),
+      )
     const updateAtBookmark = (
       bookmark: SelectionBookmark,
       commit: () => void,
@@ -134,20 +142,28 @@ export function ImageClipboardPlugin() {
         typeof ClipboardItem === 'undefined' ||
         typeof clipboard?.write !== 'function'
       ) {
-        if (writeFallback()) commitCut(captureSelectionBookmark(editor))
-        report(
-          new Error(
-            'This browser cannot copy embedded images. Download a Concept document instead.',
-          ),
-        )
+        writeFallback()
+        if (cut)
+          reportPreservedCut(
+            new Error(
+              'This browser cannot transfer embedded images. Download a Concept document instead.',
+            ),
+          )
+        else
+          report(
+            new Error(
+              'This browser cannot copy embedded images. Download a Concept document instead.',
+            ),
+          )
         return true
       }
       let pin: { release: () => void } | undefined
       try {
         pin = documentAssets(media.doc)?.pin(captured.ids)
       } catch (error) {
-        if (writeFallback()) commitCut(captureSelectionBookmark(editor))
-        report(error)
+        writeFallback()
+        if (cut) reportPreservedCut(error)
+        else report(error)
         return true
       }
       event?.preventDefault()
@@ -182,15 +198,23 @@ export function ImageClipboardPlugin() {
         return true
       }
       void Promise.allSettled([html, write]).then(() => pin?.release())
-      void write
+      void Promise.all([html, write])
         .then(() => {
-          if (unavailable)
-            toast.info(
-              'Some copied images are unavailable. Their placements were preserved.',
-            )
+          if (unavailable) {
+            if (cut)
+              reportPreservedCut(new Error('Some images are unavailable.'))
+            else
+              toast.info(
+                'Some copied images are unavailable. Their placements were preserved.',
+              )
+            return
+          }
           commitCut(bookmark)
         })
-        .catch(report)
+        .catch((error) => {
+          if (cut) reportPreservedCut(error)
+          else report(error)
+        })
       return true
     }
     const cleanups = [
