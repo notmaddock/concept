@@ -167,6 +167,26 @@ it('registers a directly opened Drive identity without generating a local ID', a
   expect(readConceptFile).not.toHaveBeenCalled()
 })
 
+it('recovers a staged Drive file on direct open without a listing', async () => {
+  await localDocumentStorage.put({ ...info, importing: true })
+  expect(await documentStorage.list()).toEqual([])
+  const recovered = await documentStorage.get(info.id, 'picker-key')
+  expect(getFileMetadata).toHaveBeenCalledWith(
+    info.drive!.fileId,
+    undefined,
+    'picker-key',
+  )
+  expect(recovered?.importing).toBeUndefined()
+  expect(recovered?.drive?.resourceKey).toBe('picker-key')
+  const { doc, session } = open()
+  await session.whenSynced
+  expect(encodeStateAsUpdate(doc)).toEqual(encodeStateAsUpdate(remote))
+  expect(await documentStorage.list()).toEqual([
+    expect.objectContaining({ id: info.id }),
+  ])
+  expect(listConceptFiles).not.toHaveBeenCalled()
+})
+
 it('opens the remote Yjs content before initialization can add another paragraph', async () => {
   const { doc, session } = open()
   await session.whenSynced
@@ -326,6 +346,45 @@ it('preserves and marks recoverable content when eviction finds an unacknowledge
   expect(await localDocumentStorage.get(info.id)).toMatchObject({
     drive: { dirty: true, offlineAvailable: false, savedRevision },
   })
+})
+
+it('opens a recovered Drive copy with its pending rename and cached edits intact', async () => {
+  await cache()
+  const cached = new Doc()
+  docs.push(cached)
+  const persistence = localDocumentStorage.open(info.id, cached)
+  try {
+    await persistence.whenSynced
+    cached.getMap('settings').set('local-edit', 'keep me')
+    cached.getMap('metadata').set('name', 'Pending rename')
+    await persistence.flush?.()
+  } finally {
+    await persistence.destroy()
+  }
+  await localDocumentStorage.patch(info.id, (current) => ({
+    ...current,
+    importing: true,
+    name: 'Pending rename',
+    drive: {
+      ...current.drive!,
+      dirty: true,
+      remoteFilename: info.name + '.concept',
+    },
+  }))
+  remote.getMap('settings').set('remote-edit', 'from Drive')
+  await refreshDriveDocuments()
+  expect(await documentStorage.list()).toEqual([
+    expect.objectContaining({
+      id: info.id,
+      name: 'Pending rename',
+      drive: expect.objectContaining({ dirty: true }),
+    }),
+  ])
+  const { doc, session } = open()
+  await session.whenSynced
+  expect(doc.getMap('settings').get('local-edit')).toBe('keep me')
+  expect(doc.getMap('settings').get('remote-edit')).toBe('from Drive')
+  expect(doc.getMap('metadata').get('name')).toBe('Pending rename')
 })
 
 it('refreshes Drive metadata without replacing a locally pending rename', async () => {
