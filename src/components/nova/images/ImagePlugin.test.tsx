@@ -90,6 +90,9 @@ it.each(['picker', 'slash', 'drop', 'firefox-drop'])(
       documentId: 'picker-test',
       closed: false,
       put: vi.fn(async () => ({ id, byteLength: 1, mediaType: 'image/png' })),
+      async putMany(blobs) {
+        return Promise.all(blobs.map((blob) => this.put(blob)))
+      },
       get: async () => undefined,
       list: async () => [],
       importAssets: async () => [],
