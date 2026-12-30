@@ -38,6 +38,8 @@ export async function refreshDriveDocuments() {
         id,
         (current) => ({
           ...current,
+          importing:
+            current.drive?.fileId === file.id ? undefined : current.importing,
           readOnly: isReadOnly,
           drive: current.drive
             ? { ...current.drive, readOnly: isReadOnly }

@@ -1,3 +1,7 @@
+import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
+import { localDocumentStorage } from '#/lib/documents/storages/local'
+import { refreshDriveDocuments } from '#/lib/documents/document-storage'
 import { act } from 'react'
 import { Blob as NodeBlob } from 'node:buffer'
 import { attachDocumentAssets } from '#/lib/documents/working'
@@ -17,6 +21,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   folders: vi.fn(),
+  list: vi.fn(),
   put: vi.fn(),
   open: vi.fn(),
   flush: vi.fn(),
@@ -34,6 +39,8 @@ vi.mock('#/lib/documents/drive/auth', () => ({
 vi.mock('#/lib/documents/drive/api', () => ({
   createConceptFile: mocks.create,
   listFolders: mocks.folders,
+  listConceptFiles: mocks.list,
+  isDriveFileReadOnly: () => false,
   getFileMetadata: mocks.metadata,
   driveFileUrl: (id: string) => `https://drive.google.com/file/d/${id}/view`,
   DriveCreatedFileError: class extends Error {
@@ -42,9 +49,16 @@ vi.mock('#/lib/documents/drive/api', () => ({
     }
   },
 }))
-vi.mock('#/lib/documents/storage', () => ({
-  localDocumentStorage: { put: mocks.put, open: mocks.open },
-}))
+vi.mock('#/lib/documents/storage', async () => {
+  const storage = await import('#/lib/documents/storages/local')
+  return {
+    localDocumentStorage: {
+      ...storage.localDocumentStorage,
+      put: mocks.put,
+      open: mocks.open,
+    },
+  }
+})
 
 const harness = setupTestRoot()
 let doc: Doc
@@ -118,7 +132,7 @@ async function render() {
       <SaveToDriveDialog
         source={{ name: 'Original', doc }}
         onSaved={onSaved}
-        onClose={() => {}}
+        onClose={() => harness.root.render(null)}
       />,
     )
   })
@@ -200,6 +214,40 @@ it('retries local setup without creating a duplicate Drive file', async () => {
   })
   expect(mocks.create).toHaveBeenCalledOnce()
   expect(onSaved).toHaveBeenCalledOnce()
+})
+
+it('recovers a staged Drive copy on refresh after closing a failed asset import', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  mocks.put.mockImplementation(localDocumentStorage.put)
+  const blob = new Blob(['asset'])
+  sourceAssets.push({ descriptor: await describeAsset(blob), blob })
+  mocks.importAssets.mockRejectedValueOnce(new Error('Asset import failed'))
+  await render()
+  await click('Save in My Drive')
+  await waitForAct(() => {
+    expect(toast.error).toHaveBeenCalledWith('Asset import failed', {
+      id: 'save-to-drive',
+    })
+  })
+  await click('Cancel')
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(await localDocumentStorage.get('Gremote-id')).toMatchObject({
+    importing: true,
+  })
+  expect(await localDocumentStorage.list()).toEqual([])
+
+  mocks.list.mockResolvedValue([{ id: 'remote-id', name: 'Original.concept' }])
+  await refreshDriveDocuments()
+  await refreshDriveDocuments()
+  expect(await localDocumentStorage.list()).toEqual([
+    expect.objectContaining({
+      id: 'Gremote-id',
+      name: 'Original',
+      drive: expect.objectContaining({ fileId: 'remote-id', etag: '"new"' }),
+    }),
+  ])
+  expect(mocks.create).toHaveBeenCalledOnce()
+  expect(doc.get('root', XmlText).toString()).toBe('Original content')
 })
 
 it('keeps a missing-validator creation addressable and never creates it twice', async () => {
