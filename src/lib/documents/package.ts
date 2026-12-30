@@ -2,7 +2,7 @@ import { Inflate, zipSync } from 'fflate'
 import { applyUpdate, Doc } from 'yjs'
 import { assetId, isAssetId, normalizeAssetMediaType } from './assets'
 import type { AssetDescriptor, AssetId } from './assets'
-import { packageLimits } from './limits'
+import { normalizeDocumentName, packageLimits } from './limits'
 import type { PackageLimits } from './limits'
 import { collectReferences, UnsupportedNodeError } from './references'
 
@@ -97,13 +97,10 @@ function validateUpdate(update: Uint8Array, limits: PackageLimits) {
 }
 
 function normalizeName(value: unknown, limits: PackageLimits): string {
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    value.length > limits.nameCharacters
-  )
-    return fail('Invalid document name')
-  return value.trim()
+  const name =
+    typeof value === 'string' ? normalizeDocumentName(value, limits) : undefined
+  if (name === undefined) return fail('Invalid document name')
+  return name
 }
 
 function features(value: unknown, limits: PackageLimits): string[] {
