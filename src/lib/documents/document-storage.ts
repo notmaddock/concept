@@ -16,6 +16,7 @@ import {
   trashConceptFile,
 } from './drive/api'
 import { createRealtimeProvider } from './realtime/factory'
+import { normalizeDocumentName } from './limits'
 
 export async function refreshDriveDocuments() {
   const files = await listConceptFiles()
@@ -86,30 +87,34 @@ export const documentStorage: DocumentStorage = {
   ...localDocumentStorage,
   get: ensureDocument,
   async rename(id, name) {
+    const normalized = normalizeDocumentName(name)
+    if (normalized === undefined) throw new Error('Invalid document name')
     const info = await ensureDocument(id)
     const active = documentSessions.get(id)
     if (info?.readOnly || info?.drive?.readOnly || active?.isReadOnly) {
       throw new Error('This document is view-only and cannot be renamed.')
     }
     if (active) {
-      active.doc
-        .getMap<string>('metadata')
-        .set('name', name.trim() || 'Untitled document')
-      return localDocumentStorage.rename(id, documentName(active.doc, name))
+      active.doc.getMap<string>('metadata').set('name', normalized)
+      return localDocumentStorage.rename(
+        id,
+        documentName(active.doc, normalized),
+      )
     }
-    if (!info?.drive) return localDocumentStorage.rename(id, name)
+    if (!info?.drive) return localDocumentStorage.rename(id, normalized)
     const doc = new Doc()
     const session = documentStorage.open(id, doc)
     try {
       await session.whenSynced
       if (documentSessions.get(id)?.isReadOnly)
         throw new Error('This document is view-only and cannot be renamed.')
-      doc
-        .getMap<string>('metadata')
-        .set('name', name.trim() || 'Untitled document')
+      doc.getMap<string>('metadata').set('name', normalized)
       await session.flush?.()
       await documentSessions.get(id)?.sync()
-      return await localDocumentStorage.rename(id, documentName(doc, name))
+      return await localDocumentStorage.rename(
+        id,
+        documentName(doc, normalized),
+      )
     } finally {
       await session.destroy()
       doc.destroy()
