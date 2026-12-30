@@ -12,6 +12,8 @@ import { DocumentStorageDialog } from './DocumentStorageDialog'
 import { storageLocations } from '#/lib/documents/storage-locations'
 import { captureSnapshot } from '#/lib/documents/working'
 import { serializeConcept } from '#/lib/documents/concept-file'
+import type { DocumentInfo } from '#/lib/documents/storage'
+import type { SelectedDocument } from '#/lib/documents/transfer'
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
@@ -404,4 +406,101 @@ it('opens Google Drive from the Open dialog and closes before showing the picker
   )
   await click('Google Drive')
   expect(onOpenDrive).toHaveBeenCalledOnce()
+})
+
+function driveLibrarySource(
+  read: (
+    document: DocumentInfo,
+    signal?: AbortSignal,
+  ) => Promise<SelectedDocument>,
+) {
+  return {
+    ...storageLocations.local,
+    kind: 'library' as const,
+    list: async () => [
+      {
+        id: 'Gdrive-file',
+        name: 'Drive document',
+        updatedAt: 0,
+        drive: { fileId: 'drive-file', offlineAvailable: false },
+      },
+    ],
+    read,
+  }
+}
+
+it('previews a Drive library entry as Google Drive metadata and opens its existing id', async () => {
+  const read = vi.fn(async () => ({
+    file: await captureSnapshot('Drive document', doc),
+    filename: 'Drive document.concept',
+    size: 2048,
+    origin: 'Google Drive',
+    existingId: 'Gdrive-file',
+  }))
+  await act(async () =>
+    harness.root.render(
+      <DocumentStorageDialog
+        mode="open"
+        onClose={onClose}
+        sources={[driveLibrarySource(read)]}
+      />,
+    ),
+  )
+  await click('This browser')
+  await click('Drive document')
+  expect(read).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'Gdrive-file' }),
+    expect.any(AbortSignal),
+  )
+  const origin = Array.from(document.querySelectorAll('dd')).find(
+    (element) => element.textContent === 'Google Drive',
+  )
+  expect(origin).toBeDefined()
+  expect(origin?.querySelector('svg image')?.getAttribute('href')).toBe(
+    '/google-drive.png',
+  )
+  expect(document.body.textContent).toContain('2,048 bytes')
+  expect(document.body.textContent).toContain('Opens the existing document')
+  await click('Open document')
+  expect(mocks.importConcept).not.toHaveBeenCalled()
+  expect(mocks.navigate).toHaveBeenCalledWith({ to: '/', hash: 'Gdrive-file' })
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('omits the size row for a Drive preview with unknown size and aborts the read on cancel', async () => {
+  let readSignal: AbortSignal | undefined
+  const read = vi.fn(
+    async (
+      _document: DocumentInfo,
+      signal?: AbortSignal,
+    ): Promise<SelectedDocument> => {
+      readSignal = signal
+      return {
+        file: await captureSnapshot('Drive document', doc),
+        filename: 'Drive document.concept',
+        origin: 'Google Drive',
+        existingId: 'Gdrive-file',
+      }
+    },
+  )
+  await act(async () =>
+    harness.root.render(
+      <DocumentStorageDialog
+        mode="open"
+        onClose={onClose}
+        sources={[driveLibrarySource(read)]}
+      />,
+    ),
+  )
+  await click('This browser')
+  await click('Drive document')
+  expect(document.body.textContent).toContain('Google Drive')
+  expect(document.body.textContent).not.toContain('0 bytes')
+  expect(document.body.textContent).not.toContain('Size')
+  expect(readSignal).toBeInstanceOf(AbortSignal)
+  await click('Cancel')
+  expect(readSignal?.aborted).toBe(true)
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(mocks.navigate).not.toHaveBeenCalled()
+  expect(mocks.importConcept).not.toHaveBeenCalled()
 })

@@ -116,6 +116,8 @@ export function DocumentList({
                     driveFileId={item.drive?.fileId}
                     driveResourceKey={item.drive?.resourceKey}
                     offlineAvailable={item.drive?.offlineAvailable}
+                    readOnly={item.readOnly || item.drive?.readOnly}
+                    dirty={item.drive?.dirty}
                     name={item.name}
                     onRename={
                       onRename && !item.readOnly && !item.drive?.readOnly

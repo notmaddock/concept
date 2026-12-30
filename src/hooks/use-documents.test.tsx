@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Root } from 'react-dom/client'
 import type { DocumentStorage } from '#/lib/documents/storage'
+import { packageLimits } from '#/lib/documents/limits'
 import { useDocuments } from './use-documents'
 import { toast } from 'sonner'
 
@@ -131,6 +132,11 @@ it('rejects blank names and reports failed renames without changing documents', 
   await mount()
   expect(await actions.renameDocumentById('second', '  ')).toBe(false)
   expect(storage.rename).not.toHaveBeenCalled()
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+    'The document name cannot be blank.',
+    { id: 'document-rename:second' },
+  )
+  vi.mocked(toast.error).mockClear()
   vi.mocked(storage.rename).mockRejectedValue(new Error('Storage unavailable'))
   await act(async () => {
     expect(await actions.renameDocumentById('second', 'New name')).toBe(false)
@@ -141,6 +147,48 @@ it('rejects blank names and reports failed renames without changing documents', 
     'Could not save the document name. Please try again.',
     { id: 'drive-rename:second' },
   )
+})
+
+it('rejects over-length names without persisting them', async () => {
+  await mount()
+  const tooLong = 'x'.repeat(packageLimits.nameCharacters + 1)
+  expect(await actions.renameDocumentById('second', tooLong)).toBe(false)
+  expect(storage.rename).not.toHaveBeenCalled()
+  expect(actions.documents).toEqual([first, second])
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+    `Document names are limited to ${packageLimits.nameCharacters} characters.`,
+    { id: 'document-rename:second' },
+  )
+})
+
+it('accepts names at the character limit', async () => {
+  const atLimit = 'x'.repeat(packageLimits.nameCharacters)
+  vi.mocked(storage.rename).mockResolvedValue({ ...second, name: atLimit })
+  await mount()
+  await act(async () => {
+    expect(await actions.renameDocumentById('second', atLimit)).toBe(true)
+  })
+  expect(storage.rename).toHaveBeenCalledWith('second', atLimit)
+  expect(actions.documents).toEqual([first, { ...second, name: atLimit }])
+})
+
+it('returns the save result when renaming the open document', async () => {
+  vi.mocked(storage.rename).mockResolvedValue({ ...first, name: 'Renamed' })
+  await mount()
+  await act(async () => {
+    expect(await actions.renameDocument('Renamed')).toBe(true)
+  })
+  expect(storage.rename).toHaveBeenCalledWith('first', 'Renamed')
+  expect(actions.document?.name).toBe('Renamed')
+  await act(async () => {
+    expect(await actions.renameDocument('  ')).toBe(false)
+  })
+  expect(actions.document?.name).toBe('Renamed')
+  vi.mocked(storage.rename).mockRejectedValue(new Error('Storage unavailable'))
+  await act(async () => {
+    expect(await actions.renameDocument('Another name')).toBe(false)
+  })
+  expect(actions.document?.name).toBe('Renamed')
 })
 
 it('uses change payloads without rereading the library', async () => {

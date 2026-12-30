@@ -93,6 +93,12 @@ export function DocumentEditor({
     [id, session],
   )
 
+  // Only Drive documents restart their session on connection changes; local
+  // sessions keep Nova mounted so selection and undo history survive.
+  const driveConnection = id.startsWith('G')
+    ? workspace?.driveConnected
+    : undefined
+
   useEffect(() => {
     setError('')
     setAuthError(false)
@@ -117,7 +123,7 @@ export function DocumentEditor({
           toast.error(message, { id: `document-open:${id}` })
           setAuthError(
             id.startsWith('G') &&
-              (!(workspace?.driveConnected ?? isGoogleDriveConnected()) ||
+              (!(driveConnection ?? isGoogleDriveConnected()) ||
                 isGoogleDriveAuthError(cause)),
           )
           setError(
@@ -178,7 +184,7 @@ export function DocumentEditor({
         doc.destroy(),
       )
     }
-  }, [id, documentRef, workspace?.driveConnected])
+  }, [id, documentRef, driveConnection])
 
   useEffect(() => {
     const connected = workspace?.driveConnected ?? isGoogleDriveConnected()

@@ -40,7 +40,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '#/components/ui/empty'
-import { Input } from '#/components/ui/input'
 import {
   Sidebar,
   SidebarContent,
@@ -57,6 +56,7 @@ import {
   useSidebar,
 } from '#/components/ui/sidebar'
 import { DocumentNavigation } from './DocumentNavigation'
+import { DocumentName } from './DocumentName'
 import { DocumentList } from './list/DocumentList'
 import { DocumentLoading } from './status/DocumentLoading'
 import {
@@ -377,38 +377,6 @@ function DocumentWorkspaceContent({ id }: { id?: string }) {
         </main>
       </div>
     </SidebarProvider>
-  )
-}
-
-function DocumentName({
-  name,
-  onSave,
-}: {
-  name: string
-  onSave?: (name: string) => Promise<void>
-}) {
-  const [value, setValue] = useState(name)
-  return (
-    <Input
-      aria-label={onSave ? 'Document name' : 'Workspace name'}
-      readOnly={!onSave}
-      tabIndex={onSave ? 0 : -1}
-      value={value}
-      size={Math.max(1, value.length)}
-      onChange={(event) => setValue(event.target.value)}
-      onBlur={() => {
-        void onSave?.(value)
-      }}
-      onKeyDown={(event) => {
-        if (!onSave) return
-        if (event.key === 'Enter') event.currentTarget.blur()
-        if (event.key === 'Escape') {
-          setValue(name)
-          event.preventDefault()
-        }
-      }}
-      className="h-8 w-auto min-w-0 max-w-[min(28rem,calc(100vw-9rem))] [field-sizing:content] border-transparent bg-transparent text-lg! shadow-none hover:border-input focus-visible:bg-background read-only:pointer-events-none"
-    />
   )
 }
 

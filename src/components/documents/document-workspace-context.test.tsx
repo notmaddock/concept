@@ -1,4 +1,7 @@
 import { act } from 'react'
+import { Doc } from 'yjs'
+import * as conceptFile from '#/lib/documents/concept-file'
+import { PackageSizeError } from '#/lib/documents/package'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { toast } from 'sonner'
@@ -12,6 +15,7 @@ import type { DocumentWorkspaceState } from './document-workspace-context'
 
 const mocks = vi.hoisted(() => ({
   connected: true,
+  configured: true,
   listeners: new Set<() => void>(),
   refresh: vi.fn<() => Promise<Set<string>>>(),
   prepareAuth: vi.fn(async () => {}),
@@ -45,6 +49,7 @@ vi.mock('#/lib/documents/drive/auth', () => ({
   prepareGoogleDriveAuth: () => mocks.prepareAuth(),
   disconnectGoogleDrive: () => mocks.disconnect(),
   isGoogleDriveConnected: () => mocks.connected,
+  isGoogleDriveConfigured: () => mocks.configured,
   subscribeGoogleDriveAuth: (listener: () => void) => {
     mocks.listeners.add(listener)
     return () => {
@@ -78,6 +83,7 @@ let workspace: DocumentWorkspaceState
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   mocks.connected = true
+  mocks.configured = true
   mocks.documents = []
   mocks.document = undefined
   mocks.refresh.mockReset()
@@ -480,4 +486,37 @@ it('memoizes workspace value and action callbacks across re-renders when state i
 
   const afterAction = snapshots[snapshots.length - 1]
   expect(afterAction).toBe(initial)
+})
+
+it('offers an explicit compact download only after a full download exceeds the size limit', async () => {
+  mocks.connected = false
+  mocks.document = { id: 'large', name: 'Large', updatedAt: 1 }
+  const doc = new Doc()
+  const download = vi
+    .spyOn(conceptFile, 'downloadConcept')
+    .mockRejectedValueOnce(new PackageSizeError())
+    .mockResolvedValue(undefined)
+  const error = vi.spyOn(toast, 'error').mockImplementation(() => '')
+  function Harness() {
+    workspace = useDocumentWorkspace()
+    return null
+  }
+  await act(() =>
+    root.render(
+      <DocumentWorkspaceProvider id="large">
+        <Harness />
+      </DocumentWorkspaceProvider>,
+    ),
+  )
+  workspace.documentRef.current = doc
+  await workspace.downloadDocument()
+  expect(error).toHaveBeenCalledOnce()
+  expect(download).toHaveBeenCalledExactlyOnceWith('Large', doc)
+  const action = error.mock.calls[0][1]?.action
+  if (!action || typeof action !== 'object' || !('onClick' in action))
+    throw new Error('Expected a compact download action')
+  expect(action.label).toBe('Download compact copy')
+  action.onClick({} as React.MouseEvent<HTMLButtonElement>)
+  expect(download).toHaveBeenLastCalledWith('Large', doc, 'compact')
+  doc.destroy()
 })

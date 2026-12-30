@@ -107,7 +107,7 @@ interface ClipboardCapture {
   html: string
 }
 
-test('falls back to text and HTML clipboard data when rich image clipboard is unavailable', async ({
+test('falls back to text and HTML copy data and keeps the selection on cut when rich image clipboard is unavailable', async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -135,23 +135,25 @@ test('falls back to text and HTML clipboard data when rich image clipboard is un
   })
   await editor.click()
   await page.keyboard.press('ControlOrMeta+a')
-  const failure = page.getByText('This browser cannot copy embedded images')
+  const copyFailure = page.getByText('This browser cannot copy embedded images')
   await page.keyboard.press('ControlOrMeta+c')
-  await expect(failure.first()).toBeVisible()
+  await expect(copyFailure.first()).toBeVisible()
   await expect(editor.locator('img')).toHaveCount(1)
+  const cutFailure = page.getByText('The cut failed and the selection was kept')
   await page.keyboard.press('ControlOrMeta+x')
-  await expect(failure).toHaveCount(2)
+  await expect(cutFailure.first()).toBeVisible()
+  await expect(editor.locator('img')).toHaveCount(1)
+  await expect(content(page).getByText('clipboard fallback note')).toBeVisible()
   const captures = await page.evaluate(
     () =>
       (window as unknown as { clipboardCaptures: ClipboardCapture[] })
         .clipboardCaptures,
   )
   expect(captures.map((capture) => capture.type)).toEqual(['copy', 'cut'])
-  for (const capture of captures) {
-    expect(capture.text).toContain('clipboard fallback note')
-    expect(capture.text).toContain('[Image]')
-    expect(capture.html).toContain('<img')
-  }
+  const copy = captures.find((capture) => capture.type === 'copy')
+  expect(copy?.text).toContain('clipboard fallback note')
+  expect(copy?.text).toContain('[Image]')
+  expect(copy?.html).toContain('<img')
 })
 
 test('focuses, selects and resizes an image with the keyboard without stray paragraphs', async ({
