@@ -1,5 +1,6 @@
 import { withDocumentLock } from '../lifecycle-lock'
 import { publishDocumentChange, subscribeToLibrary } from '../library-channel'
+import { normalizeDocumentName } from '../limits'
 import type { IndexeddbPersistence } from 'y-indexeddb'
 import { Doc, encodeStateAsUpdate } from 'yjs'
 import { snapshotRevision } from '../package'
@@ -445,10 +446,12 @@ export const localDocumentStorage: DocumentStorage & {
     if (!document.importing) publishDocumentChange({ type: 'upsert', document })
     return document
   },
-  rename(id, name) {
+  async rename(id, name) {
+    const normalized = normalizeDocumentName(name)
+    if (normalized === undefined) throw new Error('Invalid document name')
     return this.patch(id, (current) => ({
       ...current,
-      name: name.trim() || 'Untitled document',
+      name: normalized,
       updatedAt: Date.now(),
     }))
   },

@@ -12,12 +12,16 @@ import {
 export function DocumentShareDialog({
   open,
   onOpenChange,
-  onCopy,
+  onSaveToDrive,
+  onDownload,
+  driveAvailable,
   driveFileId,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onCopy: () => void
+  onSaveToDrive: () => void
+  onDownload: () => void
+  driveAvailable: boolean
   driveFileId?: string
 }) {
   return (
@@ -30,7 +34,9 @@ export function DocumentShareDialog({
           <DialogDescription>
             {driveFileId
               ? 'Google Drive controls who can access this document. Manage sharing in Drive.'
-              : 'Documents stored in the local library can’t be shared. To edit collaboratively, make a copy to a cloud service.'}
+              : driveAvailable
+                ? 'Documents stored in the local library can’t be shared. To edit collaboratively, save a copy to Google Drive.'
+                : 'Documents stored in the local library can’t be shared. Download a copy to share it from another service.'}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -54,10 +60,11 @@ export function DocumentShareDialog({
             <Button
               onClick={() => {
                 onOpenChange(false)
-                onCopy()
+                if (driveAvailable) onSaveToDrive()
+                else onDownload()
               }}
             >
-              Make a copy
+              {driveAvailable ? 'Save to Google Drive' : 'Download a copy'}
             </Button>
           )}
         </DialogFooter>

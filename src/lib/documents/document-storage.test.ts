@@ -4,10 +4,14 @@ import { applyUpdate, Doc, encodeStateAsUpdate, XmlText } from 'yjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   documentStorage,
+  downloadDocumentRecoveryCopy,
   refreshDriveDocuments,
   setDocumentOfflineAvailable,
 } from './document-storage'
+import { downloadConcept } from './concept-file'
+import type * as conceptFileModule from './concept-file'
 import { localDocumentStorage } from './storage'
+import { withDriveCopyLock } from './lifecycle-lock'
 import type {
   DocumentChange,
   DocumentInfo,
@@ -62,6 +66,11 @@ vi.mock('./drive/api', () => ({
   trashConceptFile: vi.fn(),
   updateConceptFile: vi.fn(),
 }))
+
+vi.mock('./concept-file', async (importOriginal) => {
+  const original = await importOriginal<typeof conceptFileModule>()
+  return { ...original, downloadConcept: vi.fn(async () => {}) }
+})
 
 function legacyBytes(name: string, doc: Doc) {
   return new Uint8Array(new TextEncoder().encode(serializeConcept(name, doc)))
@@ -162,6 +171,26 @@ it('registers a directly opened Drive identity without generating a local ID', a
   expect(await localDocumentStorage.get(info.id)).toEqual(registered)
   expect(await localDocumentStorage.list()).toHaveLength(1)
   expect(readConceptFile).not.toHaveBeenCalled()
+})
+
+it('recovers a staged Drive file on direct open without a listing', async () => {
+  await localDocumentStorage.put({ ...info, importing: true })
+  expect(await documentStorage.list()).toEqual([])
+  const recovered = await documentStorage.get(info.id, 'picker-key')
+  expect(getFileMetadata).toHaveBeenCalledWith(
+    info.drive!.fileId,
+    undefined,
+    'picker-key',
+  )
+  expect(recovered?.importing).toBeUndefined()
+  expect(recovered?.drive?.resourceKey).toBe('picker-key')
+  const { doc, session } = open()
+  await session.whenSynced
+  expect(encodeStateAsUpdate(doc)).toEqual(encodeStateAsUpdate(remote))
+  expect(await documentStorage.list()).toEqual([
+    expect.objectContaining({ id: info.id }),
+  ])
+  expect(listConceptFiles).not.toHaveBeenCalled()
 })
 
 it('opens the remote Yjs content before initialization can add another paragraph', async () => {
@@ -325,6 +354,45 @@ it('preserves and marks recoverable content when eviction finds an unacknowledge
   })
 })
 
+it('opens a recovered Drive copy with its pending rename and cached edits intact', async () => {
+  await cache()
+  const cached = new Doc()
+  docs.push(cached)
+  const persistence = localDocumentStorage.open(info.id, cached)
+  try {
+    await persistence.whenSynced
+    cached.getMap('settings').set('local-edit', 'keep me')
+    cached.getMap('metadata').set('name', 'Pending rename')
+    await persistence.flush?.()
+  } finally {
+    await persistence.destroy()
+  }
+  await localDocumentStorage.patch(info.id, (current) => ({
+    ...current,
+    importing: true,
+    name: 'Pending rename',
+    drive: {
+      ...current.drive!,
+      dirty: true,
+      remoteFilename: info.name + '.concept',
+    },
+  }))
+  remote.getMap('settings').set('remote-edit', 'from Drive')
+  await refreshDriveDocuments()
+  expect(await documentStorage.list()).toEqual([
+    expect.objectContaining({
+      id: info.id,
+      name: 'Pending rename',
+      drive: expect.objectContaining({ dirty: true }),
+    }),
+  ])
+  const { doc, session } = open()
+  await session.whenSynced
+  expect(doc.getMap('settings').get('local-edit')).toBe('keep me')
+  expect(doc.getMap('settings').get('remote-edit')).toBe('from Drive')
+  expect(doc.getMap('metadata').get('name')).toBe('Pending rename')
+})
+
 it('refreshes Drive metadata without replacing a locally pending rename', async () => {
   await localDocumentStorage.put({
     ...info,
@@ -482,6 +550,72 @@ it('preserves a pending local rename across refreshes without rewriting the unch
   }
 })
 
+it('skips files with an in-progress copy lock and batches the rest under their locks', async () => {
+  const held = new Set<string>()
+  vi.stubGlobal('navigator', {
+    onLine: true,
+    locks: {
+      request: async (
+        name: string,
+        optionsOrTask:
+          | { ifAvailable?: boolean }
+          | ((lock: object | null) => Promise<unknown>),
+        task?: (lock: object | null) => Promise<unknown>,
+      ) => {
+        const options: { ifAvailable?: boolean } =
+          typeof optionsOrTask === 'function' ? {} : optionsOrTask
+        const callback =
+          typeof optionsOrTask === 'function' ? optionsOrTask : task!
+        if (held.has(name)) {
+          if (options.ifAvailable) return callback(null)
+          throw new Error(`Unexpected queued lock request: ${name}`)
+        }
+        held.add(name)
+        try {
+          return await callback({})
+        } finally {
+          held.delete(name)
+        }
+      },
+    },
+  })
+  const file = {
+    id: info.drive!.fileId,
+    name: `${info.name}.concept`,
+    mimeType: 'application/vnd.concept+json',
+    modifiedTime: '2026-11-03T12:00:00.000Z',
+    version: '3',
+  }
+  const other = {
+    id: 'other-file',
+    name: 'Other.concept',
+    mimeType: 'application/vnd.concept+json',
+    modifiedTime: '2026-11-03T12:00:00.000Z',
+    version: '1',
+  }
+  vi.mocked(listConceptFiles).mockResolvedValue([file, other])
+  await localDocumentStorage.put({ ...info, importing: true })
+
+  const copyGate = Promise.withResolvers<void>()
+  const copying = withDriveCopyLock(info.id, () => copyGate.promise)
+  try {
+    await refreshDriveDocuments()
+    expect((await localDocumentStorage.get(info.id))?.importing).toBe(true)
+    expect(await localDocumentStorage.get('Gother-file')).toMatchObject({
+      name: 'Other',
+    })
+    expect(await localDocumentStorage.list()).toEqual([
+      expect.objectContaining({ id: 'Gother-file' }),
+    ])
+  } finally {
+    copyGate.resolve()
+    await copying
+  }
+  await refreshDriveDocuments()
+  expect((await localDocumentStorage.get(info.id))?.importing).toBeUndefined()
+  expect(await localDocumentStorage.list()).toHaveLength(2)
+})
+
 it('trashes a Drive document before removing its local registration', async () => {
   await localDocumentStorage.put(info)
   await documentStorage.delete(info.id)
@@ -560,6 +694,72 @@ it('deletes local registration without trashing remote file when document is rea
   await documentStorage.delete(info.id)
   expect(trashConceptFile).not.toHaveBeenCalled()
   expect(await localDocumentStorage.get(info.id)).toBeUndefined()
+})
+
+it('deletes a local-only document without trashing anything in Drive', async () => {
+  const local = await localDocumentStorage.create()
+  await documentStorage.delete(local.id)
+  expect(trashConceptFile).not.toHaveBeenCalled()
+  expect(await localDocumentStorage.get(local.id)).toBeUndefined()
+})
+
+it('downloads a recovery copy that includes unpublished local changes', async () => {
+  const savedRevision = await snapshotRevision(
+    await captureSnapshot(info.name, remote),
+  )
+  await cache({ ...info.drive!, dirty: true, savedRevision })
+  const editor = new Doc()
+  docs.push(editor)
+  const persistence = localDocumentStorage.open(info.id, editor)
+  try {
+    await persistence.whenSynced
+    editor.getMap('settings').set('unsynced-edit', 'recovery copy')
+    await persistence.flush?.()
+  } finally {
+    await persistence.destroy()
+  }
+  let captured: unknown
+  vi.mocked(downloadConcept).mockImplementationOnce(async (_name, doc) => {
+    captured = doc.getMap('settings').get('unsynced-edit')
+  })
+  await downloadDocumentRecoveryCopy(info.id)
+  expect(vi.mocked(downloadConcept).mock.calls[0]?.[0]).toBe(info.name)
+  expect(captured).toBe('recovery copy')
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    drive: { dirty: true },
+  })
+  expect(trashConceptFile).not.toHaveBeenCalled()
+})
+
+it('rejects a recovery copy for a missing document without downloading', async () => {
+  await expect(downloadDocumentRecoveryCopy('missing')).rejects.toThrow(
+    'Document not found',
+  )
+  expect(downloadConcept).not.toHaveBeenCalled()
+})
+
+it('downloads a recovery copy from the active editor session with unflushed edits', async () => {
+  await cache()
+  const { doc, session } = open()
+  await session.whenSynced
+  doc.getMap('settings').set('live-edit', 'unflushed')
+  const active = documentSessions.get(info.id)
+  expect(active).toBeDefined()
+  const recover = vi.spyOn(active!, 'recoverAssets')
+  let capturedDoc: unknown
+  let capturedEdit: unknown
+  vi.mocked(downloadConcept).mockImplementationOnce(async (_name, target) => {
+    capturedDoc = target
+    capturedEdit = target.getMap('settings').get('live-edit')
+  })
+  await downloadDocumentRecoveryCopy(info.id)
+  expect(recover).toHaveBeenCalledTimes(1)
+  expect(capturedDoc).toBe(doc)
+  expect(capturedEdit).toBe('unflushed')
+  expect(vi.mocked(downloadConcept).mock.calls[0]?.[0]).toBe(info.name)
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    id: info.id,
+  })
 })
 
 it('does not mark read-only documents dirty when clearing content for offline eviction', async () => {
