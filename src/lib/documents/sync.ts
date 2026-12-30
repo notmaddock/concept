@@ -248,7 +248,7 @@ export class DocumentSync {
   }
 
   private refreshRevisionMetadata() {
-    if (this.background) return
+    if (this.background || this.isStopped()) return
     const phase = this.saveStatus.phase
     if (
       phase === 'loading' ||

@@ -70,6 +70,10 @@ export function DocumentSaveStatus({
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [open])
+  useEffect(() => {
+    if (!open) return
+    return () => onOpenChange?.(false)
+  }, [open, onOpenChange])
 
   const localSave = !provider && status.phase === 'saving'
   const working =
