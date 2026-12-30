@@ -62,6 +62,8 @@ function OpenFromDriveRoute() {
     try {
       const picked = await openGooglePicker({ fileId: launch.ids[0] })
       if (!picked) return
+      setError(undefined)
+      setNeedsConnection(false)
       await documentStorage.get(`G${picked.id}`, launch.resourceKeys[picked.id])
       await navigate({
         to: '/',
@@ -69,6 +71,9 @@ function OpenFromDriveRoute() {
         replace: true,
       })
     } catch (cause) {
+      setNeedsConnection(
+        !isGoogleDriveConnected() || isGoogleDriveAuthError(cause),
+      )
       setError(describeOpenError(cause))
     } finally {
       setGranting(false)
@@ -101,7 +106,9 @@ function OpenFromDriveRoute() {
           </Button>
         ) : (
           <>
-            <Button onClick={() => void open()}>Try again</Button>
+            <Button disabled={granting} onClick={() => void open()}>
+              Try again
+            </Button>
             <Button
               variant="outline"
               disabled={granting}
