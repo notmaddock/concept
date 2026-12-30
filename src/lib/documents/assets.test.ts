@@ -13,7 +13,7 @@ import {
   isAssetId,
   openAssetRepository,
 } from './assets'
-import type { AssetRepository } from './assets'
+import type { AssetDescriptor, AssetId, AssetRepository } from './assets'
 
 let repositories: Array<AssetRepository>
 
@@ -34,6 +34,55 @@ function open(id: string, options?: Parameters<typeof openAssetRepository>[1]) {
   const repository = openAssetRepository(id, options)
   repositories.push(repository)
   return repository
+}
+
+async function withAssetsDb<T>(action: (db: IDBDatabase) => Promise<T>) {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('concept-assets', 1)
+    request.onupgradeneeded = () => {
+      const store = request.result.createObjectStore('assets', {
+        keyPath: ['documentId', 'descriptor.id'],
+      })
+      store.createIndex('documentId', 'documentId')
+    }
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+  try {
+    return await action(db)
+  } finally {
+    db.close()
+  }
+}
+
+function readStoredAsset(documentId: string, id: AssetId) {
+  return withAssetsDb(
+    (db) =>
+      new Promise<Record<string, unknown> | undefined>((resolve, reject) => {
+        const transaction = db.transaction('assets', 'readonly')
+        const request = transaction.objectStore('assets').get([documentId, id])
+        request.onsuccess = () =>
+          resolve(request.result as Record<string, unknown> | undefined)
+        request.onerror = () => reject(request.error)
+      }),
+  )
+}
+
+function writeLegacyAsset(
+  documentId: string,
+  descriptor: AssetDescriptor,
+  blob: Blob,
+) {
+  return withAssetsDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction('assets', 'readwrite')
+        transaction.objectStore('assets').add({ documentId, descriptor, blob })
+        transaction.oncomplete = () => resolve()
+        transaction.onabort = transaction.onerror = () =>
+          reject(transaction.error)
+      }),
+  )
 }
 
 it('addresses exact bytes and normalizes MIME without trusting declared executable types', async () => {
@@ -164,4 +213,70 @@ it('validates cross-tab announcements and releases subscriptions on close', asyn
   await flushBroadcasts()
   expect(listener).toHaveBeenCalledTimes(1)
   remote.close()
+})
+
+it('persists raw bytes instead of blobs and rehydrates them with the normalized media type', async () => {
+  const repository = open('bytes')
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
+  const descriptor = await repository.put(
+    new Blob([bytes], { type: 'text/html' }),
+  )
+  expect(descriptor.mediaType).toBe('image/png')
+  const stored = await readStoredAsset('bytes', descriptor.id)
+  expect(stored?.blob).toBeUndefined()
+  expect(Object.prototype.toString.call(stored?.bytes)).toBe(
+    '[object ArrayBuffer]',
+  )
+  expect([...new Uint8Array(stored!.bytes as ArrayBuffer)]).toEqual([...bytes])
+  const rehydrated = await repository.get(descriptor.id)
+  expect(rehydrated).toBeInstanceOf(Blob)
+  expect(rehydrated?.type).toBe('image/png')
+  expect([...new Uint8Array(await rehydrated!.arrayBuffer())]).toEqual([
+    ...bytes,
+  ])
+})
+
+it('reads legacy records that stored a blob directly', async () => {
+  const repository = open('legacy')
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+  const blob = new Blob([bytes], { type: 'image/png' })
+  const descriptor = await describeAsset(blob)
+  await writeLegacyAsset('legacy', descriptor, blob)
+  const read = await repository.get(descriptor.id)
+  expect(read).toBeInstanceOf(Blob)
+  expect(read?.type).toBe('image/png')
+  expect([...new Uint8Array(await read!.arrayBuffer())]).toEqual([...bytes])
+})
+
+it('rejects without committing bytes when closed while asset bytes are read', async () => {
+  const repository = open('inflight')
+  let reads = 0
+  let releaseRead: (() => void) | undefined
+  class SlowBlob extends Blob {
+    override slice(start?: number, end?: number, contentType?: string): Blob {
+      return new SlowBlob([super.slice(start, end, contentType)], {
+        type: contentType ?? this.type,
+      })
+    }
+    override arrayBuffer(): Promise<ArrayBuffer> {
+      reads += 1
+      const buffer = super.arrayBuffer()
+      return reads === 1
+        ? buffer
+        : buffer.then(
+            (value) =>
+              new Promise<ArrayBuffer>((resolve) => {
+                releaseRead = () => resolve(value)
+              }),
+          )
+    }
+  }
+  const pending = repository.put(new SlowBlob(['payload']))
+  await vi.waitFor(() => expect(reads).toBe(2))
+  repository.close()
+  releaseRead!()
+  await expect(pending).rejects.toThrow('Asset repository closed')
+  expect(await open('inflight').list()).toEqual([])
+  const descriptor = await describeAsset(new Blob(['payload']))
+  expect(await readStoredAsset('inflight', descriptor.id)).toBeUndefined()
 })
