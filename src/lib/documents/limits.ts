@@ -17,6 +17,15 @@ export const packageLimits = {
 
 export type PackageLimits = typeof packageLimits
 
+/** Canonical name, or undefined when blank or over the limit. Raw length is checked before trimming, matching package manifest validation. */
+export function normalizeDocumentName(
+  value: string,
+  limits: PackageLimits = packageLimits,
+): string | undefined {
+  if (!value.trim() || value.length > limits.nameCharacters) return undefined
+  return value.trim()
+}
+
 export const assetRetryPolicy = {
   initialMs: 15_000,
   maximumMs: 5 * 60_000,
