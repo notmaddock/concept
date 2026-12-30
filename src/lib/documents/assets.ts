@@ -287,6 +287,7 @@ export function openAssetRepository(
           bytes: await record.blob.arrayBuffer(),
         })),
       )
+      ensureOpen(signal)
       const inserted: Array<AssetId> = []
       await new Promise<void>((resolve, reject) => {
         const transaction = db.transaction('assets', 'readwrite')
