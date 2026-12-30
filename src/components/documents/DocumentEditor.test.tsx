@@ -4,7 +4,14 @@ import { IDBFactory } from 'fake-indexeddb'
 import { act, createRef, memo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { $getRoot, $createParagraphNode, $createTextNode } from 'lexical'
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
+  $getSelection,
+  $isRangeSelection,
+  UNDO_COMMAND,
+} from 'lexical'
 import type { LexicalEditor } from 'lexical'
 import type { Root } from 'react-dom/client'
 import type { Doc } from 'yjs'
@@ -303,6 +310,77 @@ it('recovers a failed Drive session when its connection changes without changing
     expect(container.querySelector('[role="status"]')).toBeNull()
   })
   expect(storageOpen).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a local document session across Drive connection changes', async () => {
+  const saved = await localDocumentStorage.create()
+  const storageOpen = vi.spyOn(localDocumentStorage, 'open')
+  const renderEditor = (connected: boolean) => (
+    <DocumentWorkspaceContext.Provider
+      value={
+        { driveConnected: connected } as React.ContextType<
+          typeof DocumentWorkspaceContext
+        >
+      }
+    >
+      <DocumentEditor
+        id={saved.id}
+        documentRef={documentRef}
+        editorRef={editorRef}
+        pageSetupOpen={false}
+        onPageSetupOpenChange={() => {}}
+      />
+    </DocumentWorkspaceContext.Provider>
+  )
+  await act(async () => root.render(renderEditor(false)))
+  await waitForAct(async () => {
+    expect(documentRef.current).not.toBeNull()
+    expect(editorRef.current).not.toBeNull()
+    expect(container.querySelector('[role="status"]')).toBeNull()
+  })
+  const editor = editorRef.current!
+  const doc = documentRef.current!
+  const readText = () =>
+    editor.getEditorState().read(() => $getRoot().getTextContent())
+  const readSelection = () =>
+    editor.getEditorState().read(() => {
+      const selection = $getSelection()
+      return $isRangeSelection(selection)
+        ? { anchor: selection.anchor.offset, focus: selection.focus.offset }
+        : null
+    })
+  const textBefore = readText()
+  await act(async () => {
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append($createParagraphNode().append($createTextNode('hello')))
+        $getRoot().selectEnd()
+      },
+      { discrete: true },
+    )
+  })
+  await waitForAct(async () => {
+    expect(readText()).toBe('hello')
+  })
+  const selectionBefore = readSelection()
+  expect(selectionBefore).not.toBeNull()
+  await act(async () => root.render(renderEditor(true)))
+  await act(async () => root.render(renderEditor(false)))
+  await waitForAct(async () => {
+    expect(readText()).toBe('hello')
+  })
+  expect(storageOpen).toHaveBeenCalledTimes(1)
+  expect(editorRef.current).toBe(editor)
+  expect(documentRef.current).toBe(doc)
+  expect(readSelection()).toEqual(selectionBefore)
+  await act(async () => {
+    editor.dispatchCommand(UNDO_COMMAND, undefined)
+  })
+  await waitForAct(async () => {
+    expect(readText()).toBe(textBefore)
+  })
 })
 
 it('publishes the ready asset resolver to memoized media views on initial load and reopen', async () => {

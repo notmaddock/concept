@@ -236,6 +236,39 @@ it('preserves a rename made while a local document is closed when it is reopened
   expect(getSaveStatus(created.id)).toEqual({ phase: 'loading' })
 })
 
+it('rejects invalid document names at the storage layer', async () => {
+  const { packageLimits } = await import('./limits')
+  const document = await localDocumentStorage.create()
+  await expect(localDocumentStorage.rename(document.id, '  ')).rejects.toThrow(
+    'Invalid document name',
+  )
+  await expect(
+    localDocumentStorage.rename(
+      document.id,
+      'x'.repeat(packageLimits.nameCharacters + 1),
+    ),
+  ).rejects.toThrow('Invalid document name')
+  expect((await localDocumentStorage.get(document.id))?.name).toBe(
+    'Untitled document',
+  )
+  const renamed = await localDocumentStorage.rename(
+    document.id,
+    '  Valid name  ',
+  )
+  expect(renamed.name).toBe('Valid name')
+  const { documentStorage } = await import('./document-storage')
+  await expect(documentStorage.rename(document.id, '')).rejects.toThrow(
+    'Invalid document name',
+  )
+  await expect(
+    documentStorage.rename(
+      document.id,
+      'x'.repeat(packageLimits.nameCharacters + 1),
+    ),
+  ).rejects.toThrow('Invalid document name')
+  expect((await localDocumentStorage.get(document.id))?.name).toBe('Valid name')
+})
+
 it('batches metadata persistence during rapid Drive edits and reports sync failures via toast', async () => {
   const { toast } = await import('sonner')
   const toastSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')

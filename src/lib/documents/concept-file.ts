@@ -118,10 +118,18 @@ export async function importConcept(
   }
 }
 
-export async function downloadConcept(name: string, doc: Doc) {
-  const snapshot = await captureSnapshot(name, doc)
+export async function downloadConcept(
+  name: string,
+  doc: Doc,
+  mode: 'full' | 'compact' = 'full',
+) {
+  const snapshot = await captureSnapshot(
+    name,
+    doc,
+    mode === 'compact' ? 'referenced' : 'retained',
+  )
   const content = await writePackage(snapshot)
-  downloadExport(name, {
+  downloadExport(mode === 'compact' ? `${name} (compact)` : name, {
     content: new Blob([content as Uint8Array<ArrayBuffer>]),
     extension: 'concept',
     mime: 'application/vnd.concept+zip',

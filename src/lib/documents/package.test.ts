@@ -4,11 +4,14 @@ import { unzipSync, zipSync } from 'fflate'
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlText } from 'yjs'
 import { assetId, describeAsset } from './assets'
 import {
+  assertPackageFits,
+  PackageSizeError,
   IncompleteAssetsError,
   readPackage,
   snapshotRevision,
   writePackage,
 } from './package'
+import { packageLimits } from './limits'
 import type { NormalizedSnapshot } from './package'
 import {
   registerAssetReferenceCollector,
@@ -300,4 +303,27 @@ it('reads compressed ZIP entries and hard-fails malformed deflate streams', asyn
   const payload = 30 + view.getUint16(26, true) + view.getUint16(28, true)
   compressed[payload] = 0xff
   await expect(readPackage(compressed)).rejects.toThrow('compression')
+})
+
+it('projects the exact UTF-8 manifest, update and stored ZIP size before loading payloads', async () => {
+  const snapshot = await withAssets()
+  const bytes = await writePackage(snapshot)
+  const check = () =>
+    assertPackageFits(
+      snapshot.name,
+      snapshot.update.byteLength,
+      snapshot.assets.map((asset) => asset.descriptor),
+    )
+  const original = packageLimits.packageBytes
+  try {
+    packageLimits.packageBytes = bytes.length
+    expect(check).not.toThrow()
+    packageLimits.packageBytes--
+    expect(check).toThrow(PackageSizeError)
+    await expect(writePackage(snapshot)).rejects.toBeInstanceOf(
+      PackageSizeError,
+    )
+  } finally {
+    packageLimits.packageBytes = original
+  }
 })

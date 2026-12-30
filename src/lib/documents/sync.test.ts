@@ -1,11 +1,16 @@
-import { assetRetryPolicy } from './limits'
+import { assetRetryPolicy, packageLimits } from './limits'
 import {
   assetReferenceField,
   registerAssetReferenceCollector,
 } from './references'
 import { Blob as NodeBlob } from 'node:buffer'
-import { readPackage, writePackage } from './package'
-import { attachDocumentAssets } from './working'
+import {
+  PackageSizeError,
+  readPackage,
+  snapshotRevision,
+  writePackage,
+} from './package'
+import { attachDocumentAssets, captureRevisionSnapshot } from './working'
 import { describeAsset } from './assets'
 import type { AssetRecord, AssetRepository } from './assets'
 import {
@@ -71,6 +76,7 @@ let repository: AssetRepository
 let records: Map<string, AssetRecord>
 let unsubscribeAssets: () => void
 let unregisterCollector: () => void
+const defaultBytes = packageLimits.packageBytes
 let previousRetryJitter: number
 const read = vi.mocked(readConceptFile)
 const metadata = vi.mocked(getFileMetadata)
@@ -166,13 +172,21 @@ beforeEach(() => {
       listeners.forEach((listener) => listener(descriptor.id))
       return descriptor
     },
+    async putMany(blobs) {
+      return Promise.all(blobs.map((blob) => this.put(blob)))
+    },
     async get(id) {
       return records.get(id)?.blob
     },
     async list() {
       return [...records.values()].map((record) => record.descriptor)
     },
-    async importAssets(assets) {
+    async importAssets(assets, _signal, checkInventory) {
+      const inventory = new Map(records)
+      for (const asset of assets) inventory.set(asset.descriptor.id, asset)
+      checkInventory?.(
+        Array.from(inventory.values(), (asset) => asset.descriptor),
+      )
       for (const asset of assets) {
         records.set(asset.descriptor.id, asset)
         listeners.forEach((listener) => listener(asset.descriptor.id))
@@ -216,6 +230,7 @@ afterEach(async () => {
   await session.stop()
   unsubscribeAssets()
   unregisterCollector()
+  packageLimits.packageBytes = defaultBytes
   assetRetryPolicy.jitter = previousRetryJitter
   vi.unstubAllGlobals()
   local.destroy()
@@ -973,4 +988,114 @@ it('leaves explicit recovery failures to the calling action to report once', asy
   expect(toast.error).not.toHaveBeenCalled()
   expect(write).not.toHaveBeenCalled()
   expect(info.drive?.dirty).toBe(true)
+})
+
+it.each([false, true])(
+  'only reports a size failure in sync when keeping the clean cache (offlineAvailable=%s)',
+  async (offlineAvailable) => {
+    info.drive!.offlineAvailable = offlineAvailable
+    info.drive!.savedRevision = await snapshotRevision(
+      await captureRevisionSnapshot(info.name, local),
+    )
+    const error = new PackageSizeError()
+    read.mockRejectedValueOnce(error)
+    if (offlineAvailable) {
+      await start()
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith(error.message, {
+        id: `drive-sync:${info.id}`,
+      })
+    } else {
+      await expect(start()).rejects.toBe(error)
+      expect(toast.error).not.toHaveBeenCalled()
+    }
+  },
+)
+
+it('checks the merged Yjs size without an asset repository', async () => {
+  unsubscribeAssets()
+  await start()
+  packageLimits.packageBytes = 2400
+  local.getText('root').insert(0, 'a'.repeat(1200))
+  remote.getText('root').insert(0, 'b'.repeat(1200))
+  const before = encodeStateAsUpdate(local)
+  const latest = version('"peer"')
+  metadata.mockResolvedValue(latest)
+  read.mockResolvedValue({
+    ...latest,
+    content: await packageBytes(remote, []),
+  })
+  await session.sync(true)
+  expect(encodeStateAsUpdate(local)).toEqual(before)
+  expect(getSaveStatus(info.id)).toMatchObject({
+    phase: 'error',
+    error: expect.stringContaining('size limit'),
+  })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('rejects an oversized Drive union before importing assets or applying remote changes and stops retries', async () => {
+  await start()
+  const own = await assetRecord('a'.repeat(5000))
+  records.set(own.descriptor.id, own)
+  local.getMap('settings').set('local', true)
+  const incoming = await assetRecord('b'.repeat(5000))
+  remote.getMap('settings').set('remote', true)
+  const latest = version('"peer"')
+  metadata.mockResolvedValue(latest)
+  read.mockResolvedValue({
+    ...latest,
+    content: await packageBytes(remote, [incoming]),
+  })
+  packageLimits.packageBytes = 9000
+  await session.sync(true)
+  expect(getSaveStatus(info.id)).toMatchObject({
+    phase: 'error',
+    error: expect.stringContaining('size limit'),
+  })
+  expect(local.getMap('settings').toJSON()).toEqual({ local: true })
+  expect([...records.keys()]).toEqual([own.descriptor.id])
+  expect(info.drive?.dirty).toBe(true)
+  await expect(packageBytes(local, [own])).resolves.toBeDefined()
+  window.dispatchEvent(new Event('focus'))
+  await vi.advanceTimersByTimeAsync(600_000)
+  expect(toast.error).toHaveBeenCalledOnce()
+  expect(metadata).toHaveBeenCalledOnce()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('pauses automatic saves for an oversized live update and resumes on the next edit', async () => {
+  await start()
+  packageLimits.packageBytes = 2000
+  remote.getText('root').insert(0, 'x'.repeat(3000))
+  applyUpdate(local, encodeStateAsUpdate(remote))
+  await session.sync()
+  expect(getSaveStatus(info.id)).toMatchObject({
+    phase: 'error',
+    error: expect.stringContaining('size limit'),
+  })
+  expect(info.drive?.dirty).toBe(true)
+  await vi.advanceTimersByTimeAsync(600_000)
+  expect(toast.error).toHaveBeenCalledOnce()
+  expect(metadata).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+  local.getText('root').delete(0, 3000)
+  await vi.advanceTimersByTimeAsync(3000)
+  await session.sync()
+  expect(write).toHaveBeenCalledOnce()
+  expect(getSaveStatus(info.id).phase).toBe('synced')
+})
+
+it('does not block a newer edit when an older oversized snapshot fails', async () => {
+  await start()
+  packageLimits.packageBytes = 2000
+  local.getText('root').insert(0, 'x'.repeat(3000))
+  vi.spyOn(repository, 'list').mockImplementationOnce(async () => {
+    local.getText('root').delete(0, 3000)
+    return []
+  })
+  await session.sync()
+  expect(toast.error).not.toHaveBeenCalled()
+  expect(write).toHaveBeenCalledOnce()
+  expect(getSaveStatus(info.id).phase).toBe('synced')
 })

@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { useNavigate } from '@tanstack/react-router'
 import { documentStorage } from '#/lib/documents/document-storage'
 import { documentHash } from '#/lib/documents/document-url'
+import { normalizeDocumentName, packageLimits } from '#/lib/documents/limits'
 import type {
   DocumentInfo,
   DocumentStorage,
@@ -196,9 +197,17 @@ export function useDocuments(
 
   async function renameDocumentById(documentId: string, name: string) {
     const target = documents.find((item) => item.id === documentId)
-    const trimmedName = name.trim()
-    if (!target || !trimmedName || target.readOnly || target.drive?.readOnly)
+    if (!target || target.readOnly || target.drive?.readOnly) return false
+    const trimmedName = normalizeDocumentName(name)
+    if (trimmedName === undefined) {
+      toast.error(
+        name.trim()
+          ? `Document names are limited to ${packageLimits.nameCharacters} characters.`
+          : 'The document name cannot be blank.',
+        { id: `document-rename:${documentId}` },
+      )
       return false
+    }
     if (trimmedName === target.name) return true
     try {
       const updated = await storage.rename(documentId, trimmedName)
@@ -218,7 +227,8 @@ export function useDocuments(
 
   async function renameDocument(name: string) {
     if (document && !document.readOnly && !document.drive?.readOnly)
-      await renameDocumentById(document.id, name)
+      return renameDocumentById(document.id, name)
+    return false
   }
 
   async function deleteDocument(documentId: string) {
