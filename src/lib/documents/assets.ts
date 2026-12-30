@@ -85,8 +85,20 @@ export async function describeAsset(
   }
 }
 
-interface StoredAsset extends AssetRecord {
+// WebKit's IndexedDB rejects Blob values, so records persist raw bytes and
+// rehydrate a Blob on read. Records written by older versions keep `blob`.
+interface StoredAsset {
   documentId: string
+  descriptor: AssetDescriptor
+  blob?: Blob
+  bytes?: ArrayBuffer
+}
+
+function storedBlob(record: StoredAsset): Blob | undefined {
+  if (record.blob) return record.blob
+  if (record.bytes)
+    return new Blob([record.bytes], { type: record.descriptor.mediaType })
+  return undefined
 }
 
 interface AvailabilityMessage {
@@ -268,6 +280,13 @@ export function openAssetRepository(
       ensureOpen(signal)
       const db = await database(factory, state)
       ensureOpen(signal)
+      const stored = await Promise.all(
+        records.map(async (record) => ({
+          documentId,
+          descriptor: record.descriptor,
+          bytes: await record.blob.arrayBuffer(),
+        })),
+      )
       const inserted: Array<AssetId> = []
       await new Promise<void>((resolve, reject) => {
         const transaction = db.transaction('assets', 'readwrite')
@@ -279,17 +298,17 @@ export function openAssetRepository(
         }
         signal?.addEventListener('abort', abort, { once: true })
         const cleanup = () => signal?.removeEventListener('abort', abort)
-        for (const record of records) {
+        records.forEach((record, index) => {
           const request: IDBRequest<StoredAsset | undefined> = store.get([
             documentId,
             record.descriptor.id,
           ])
           request.onsuccess = () => {
             if (request.result) return
-            store.add({ ...record, documentId })
+            store.add(stored[index])
             inserted.push(record.descriptor.id)
           }
-        }
+        })
         transaction.oncomplete = () => {
           cleanup()
           resolve()
@@ -340,7 +359,7 @@ export function openAssetRepository(
             (store) => store.get([documentId, id]),
           )
           ensureOpen(signal)
-          return record?.blob
+          return record ? storedBlob(record) : undefined
         })(),
       )
     },
