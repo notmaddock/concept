@@ -134,12 +134,12 @@ test('falls back to text and HTML clipboard data when rich image clipboard is un
     }
   })
   await editor.click()
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press('ControlOrMeta+a')
   const failure = page.getByText('This browser cannot copy embedded images')
-  await page.keyboard.press('Control+c')
+  await page.keyboard.press('ControlOrMeta+c')
   await expect(failure.first()).toBeVisible()
   await expect(editor.locator('img')).toHaveCount(1)
-  await page.keyboard.press('Control+x')
+  await page.keyboard.press('ControlOrMeta+x')
   await expect(failure).toHaveCount(2)
   const captures = await page.evaluate(
     () =>
