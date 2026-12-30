@@ -607,12 +607,17 @@ it('activates Retry with Enter and Space without inserting a paragraph', async (
     expect(wrapper.contains(retryButton)).toBe(false)
 
     for (const key of ['Enter', ' ']) {
+      const event = new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+      })
       await act(async () => {
         retryButton.focus()
-        retryButton.dispatchEvent(
-          new KeyboardEvent('keydown', { key, bubbles: true }),
-        )
+        retryButton.dispatchEvent(event)
       })
+      // Native button activation must not be prevented.
+      expect(event.defaultPrevented).toBe(false)
       expect(editor.getEditorState().toJSON().root.children).toHaveLength(1)
       await act(async () => {
         retryButton.click()
@@ -620,6 +625,89 @@ it('activates Retry with Enter and Space without inserting a paragraph', async (
     }
     expect(retry).toHaveBeenCalledTimes(2)
     expect(editor.getEditorState().toJSON().root.children).toHaveLength(1)
+  } finally {
+    await act(() => root.unmount())
+    container.remove()
+  }
+})
+
+it('does not insert a paragraph when pressing Enter on Retry while the unavailable image is selected', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const retry = vi.fn()
+  vi.mocked(useDocumentAsset).mockReturnValue({
+    state: { state: 'unavailable', cause: { kind: 'missing' } },
+    retry,
+  })
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const editor = createEditor({
+    nodes: [ImageNode],
+    onError: (error) => {
+      throw error
+    },
+  })
+  const media: DocumentMediaSession = {
+    documentId: 'retry-selected-test',
+    doc: new Doc(),
+    signal: new AbortController().signal,
+    canEdit: () => true,
+    isAlive: () => true,
+    flush: async () => {},
+    requestSave: () => {},
+    insert: vi.fn(),
+  }
+  const source = {
+    assetId: `sha256:${'1'.repeat(64)}` as AssetId,
+    intrinsicWidth: 200,
+    intrinsicHeight: 100,
+  }
+  try {
+    await act(async () => {
+      root.render(
+        <LexicalComposerContext.Provider
+          value={[editor, { getTheme: () => null }]}
+        >
+          <DocumentMediaContext.Provider value={media}>
+            <RichTextPlugin
+              contentEditable={<ContentEditable />}
+              ErrorBoundary={LexicalErrorBoundary}
+            />
+          </DocumentMediaContext.Provider>
+        </LexicalComposerContext.Provider>,
+      )
+      editor.update(
+        () => {
+          $getRoot().append($createImageNode(source))
+        },
+        { discrete: true },
+      )
+    })
+
+    // Select the image first so the wrapper has focus context.
+    await act(async () => {
+      container.querySelector<HTMLElement>('[role="button"]')!.click()
+    })
+    const wrapper = container.querySelector<HTMLElement>('[role="button"]')!
+    expect(wrapper.getAttribute('aria-pressed')).toBe('true')
+
+    const retryButton = Array.from(
+      container.querySelectorAll<HTMLElement>('button'),
+    ).find((button) => button.textContent === 'Retry')!
+
+    for (const key of ['Enter', ' ']) {
+      const event = new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+      })
+      await act(async () => {
+        retryButton.focus()
+        retryButton.dispatchEvent(event)
+      })
+      expect(event.defaultPrevented).toBe(false)
+      expect(editor.getEditorState().toJSON().root.children).toHaveLength(1)
+    }
   } finally {
     await act(() => root.unmount())
     container.remove()
