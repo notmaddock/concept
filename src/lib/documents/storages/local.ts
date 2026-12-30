@@ -66,6 +66,33 @@ async function query<T>(
   })
 }
 
+function isSameDocument(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => isSameDocument(item, b[index]))
+    )
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const aRecord = a as Record<string, unknown>
+    const bRecord = b as Record<string, unknown>
+    const aKeys = Object.keys(aRecord).filter(
+      (key) => aRecord[key] !== undefined,
+    )
+    const bKeys = Object.keys(bRecord).filter(
+      (key) => bRecord[key] !== undefined,
+    )
+    return (
+      aKeys.length === bKeys.length &&
+      aKeys.every((key) => isSameDocument(aRecord[key], bRecord[key]))
+    )
+  }
+  return false
+}
+
 const activeSessions = new Map<string, Set<DocumentPersistence>>()
 
 function documentDatabaseName(id: string) {
@@ -223,6 +250,13 @@ export const localDocumentStorage: DocumentStorage & {
     update: (document: DocumentInfo) => DocumentInfo,
     initial?: DocumentInfo,
   ) => Promise<DocumentInfo>
+  patchMany: (
+    entries: Array<{
+      id: string
+      update: (document: DocumentInfo) => DocumentInfo
+      initial?: DocumentInfo
+    }>,
+  ) => Promise<Array<DocumentInfo>>
   clearContent: (id: string) => Promise<void>
 } = {
   async createStaged() {
@@ -263,6 +297,52 @@ export const localDocumentStorage: DocumentStorage & {
     })
     if (!document.importing) publishDocumentChange({ type: 'upsert', document })
     return document
+  },
+  async patchMany(entries) {
+    if (!entries.length) return []
+    const db = await database()
+    const written = await new Promise<Array<DocumentInfo>>(
+      (resolve, reject) => {
+        const transaction = db.transaction('documents', 'readwrite')
+        const store = transaction.objectStore('documents')
+        const results: Array<DocumentInfo | undefined> = []
+        entries.forEach((entry, index) => {
+          const request: IDBRequest<DocumentInfo | undefined> = store.get(
+            entry.id,
+          )
+          request.onsuccess = () => {
+            const existing = request.result
+            const current = existing ?? entry.initial
+            if (!current) return
+            const updated = entry.update(current)
+            if (!existing || !isSameDocument(existing, updated)) {
+              store.put(updated)
+              results[index] = updated
+            }
+          }
+        })
+        transaction.oncomplete = () =>
+          resolve(
+            results.filter((document): document is DocumentInfo =>
+              Boolean(document),
+            ),
+          )
+        transaction.onabort = transaction.onerror = () =>
+          reject(transaction.error ?? new Error('Could not update documents'))
+      },
+    )
+    const published = written.filter((document) => !document.importing)
+    if (published.length === 1)
+      publishDocumentChange({ type: 'upsert', document: published[0] })
+    else if (published.length > 1)
+      publishDocumentChange({
+        type: 'batch',
+        changes: published.map((document) => ({
+          type: 'upsert' as const,
+          document,
+        })),
+      })
+    return written
   },
   async clearContent(id) {
     if (typeof navigator === 'undefined' || !('locks' in navigator)) return

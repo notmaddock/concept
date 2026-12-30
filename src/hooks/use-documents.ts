@@ -9,6 +9,18 @@ import type {
   DocumentStorage,
 } from '#/lib/documents/storage'
 
+type LibraryChange = Exclude<DocumentChange, { type: 'batch' }>
+
+function flattenChanges(change: DocumentChange): Array<LibraryChange> {
+  if (change.type !== 'batch') return [change]
+  const flat: Array<LibraryChange> = []
+  for (const inner of change.changes) {
+    if (inner.type === 'batch') flat.push(...flattenChanges(inner))
+    else flat.push(inner)
+  }
+  return flat
+}
+
 export function useDocuments(
   id?: string,
   storage: DocumentStorage = documentStorage,
@@ -38,7 +50,7 @@ export function useDocuments(
   useEffect(() => {
     let active = true
     let reading = false
-    const changesDuringRead = new Map<string, DocumentChange>()
+    const changesDuringRead = new Map<string, LibraryChange>()
     const refresh = () => {
       if (reading) return
       reading = true
@@ -79,23 +91,34 @@ export function useDocuments(
         })
     }
     const unsubscribe = storage.subscribe((change) => {
+      const changes = flattenChanges(change)
       if (reading)
-        changesDuringRead.set(
-          change.type === 'upsert' ? change.document.id : change.id,
-          change,
-        )
-      if (change.type === 'upsert') {
-        setDocuments((items) =>
-          [
-            change.document,
-            ...items.filter((item) => item.id !== change.document.id),
-          ].sort((a, b) => b.updatedAt - a.updatedAt),
-        )
-      } else {
-        setDocuments((items) => items.filter((item) => item.id !== change.id))
-        if (!deletePending.current.has(change.id)) {
-          if (change.id === activeId.current) void navigate({ to: '/' })
+        for (const item of changes)
+          changesDuringRead.set(
+            item.type === 'upsert' ? item.document.id : item.id,
+            item,
+          )
+      setDocuments((items) => {
+        let next = items
+        for (const item of changes) {
+          if (item.type === 'upsert')
+            next = [
+              item.document,
+              ...next.filter((entry) => entry.id !== item.document.id),
+            ]
+          else next = next.filter((entry) => entry.id !== item.id)
         }
+        return next === items
+          ? items
+          : next.sort((a, b) => b.updatedAt - a.updatedAt)
+      })
+      for (const item of changes) {
+        if (
+          item.type === 'delete' &&
+          !deletePending.current.has(item.id) &&
+          item.id === activeId.current
+        )
+          void navigate({ to: '/' })
       }
     })
     refresh()
