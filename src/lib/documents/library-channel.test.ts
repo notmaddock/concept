@@ -40,6 +40,41 @@ it('delivers local mutations to subscribers and broadcasts them to other tabs', 
   )
 })
 
+it('delivers and broadcasts batched change events to local and remote listeners', async () => {
+  const listener = vi.fn()
+  unsubscribe = subscribeToLibrary(listener)
+  const received = vi.fn()
+  remote.onmessage = received
+  const change: DocumentChange = {
+    type: 'batch',
+    changes: [
+      { type: 'upsert', document: { id: 'a', name: 'A', updatedAt: 1 } },
+      { type: 'delete', id: 'b' },
+    ],
+  }
+  publishDocumentChange(change)
+  expect(listener).toHaveBeenCalledWith(change)
+  await flushBroadcasts()
+  expect(received).toHaveBeenCalledWith(
+    expect.objectContaining({ data: change }),
+  )
+})
+
+it('ignores malformed or nested batch messages from other tabs', async () => {
+  const listener = vi.fn()
+  unsubscribe = subscribeToLibrary(listener)
+  const payloads = [
+    { type: 'batch' },
+    { type: 'batch', changes: 'not-an-array' },
+    { type: 'batch', changes: [{ type: 'delete' }] },
+    { type: 'batch', changes: [{ type: 'upsert', document: { id: 'a' } }] },
+    { type: 'batch', changes: [{ type: 'batch', changes: [] }] },
+  ]
+  for (const payload of payloads) remote.postMessage(payload)
+  await flushBroadcasts()
+  expect(listener).not.toHaveBeenCalled()
+})
+
 it('delivers remote deletion immediately without echoing it back', async () => {
   const listener = vi.fn()
   unsubscribe = subscribeToLibrary(listener)
@@ -147,6 +182,30 @@ it('validates DocumentChange shape accurately with isDocumentChange', () => {
   ).toBe(true)
 
   expect(isDocumentChange({ type: 'delete', id: '1' })).toBe(true)
+
+  expect(isDocumentChange({ type: 'batch', changes: [] })).toBe(true)
+  expect(
+    isDocumentChange({ type: 'batch', changes: [{ type: 'delete', id: '1' }] }),
+  ).toBe(true)
+  expect(
+    isDocumentChange({
+      type: 'batch',
+      changes: [
+        { type: 'upsert', document: { id: '1', name: 'Test', updatedAt: 100 } },
+      ],
+    }),
+  ).toBe(true)
+  expect(isDocumentChange({ type: 'batch' })).toBe(false)
+  expect(isDocumentChange({ type: 'batch', changes: 'nope' })).toBe(false)
+  expect(
+    isDocumentChange({ type: 'batch', changes: [{ type: 'delete' }] }),
+  ).toBe(false)
+  expect(
+    isDocumentChange({
+      type: 'batch',
+      changes: [{ type: 'batch', changes: [] }],
+    }),
+  ).toBe(false)
 
   expect(isDocumentChange(null)).toBe(false)
   expect(isDocumentChange(undefined)).toBe(false)

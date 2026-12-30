@@ -1,4 +1,7 @@
 import { act } from 'react'
+import { Doc } from 'yjs'
+import * as conceptFile from '#/lib/documents/concept-file'
+import { PackageSizeError } from '#/lib/documents/package'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { toast } from 'sonner'
@@ -12,6 +15,7 @@ import type { DocumentWorkspaceState } from './document-workspace-context'
 
 const mocks = vi.hoisted(() => ({
   connected: true,
+  configured: true,
   listeners: new Set<() => void>(),
   refresh: vi.fn<() => Promise<Set<string>>>(),
   prepareAuth: vi.fn(async () => {}),
@@ -22,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   setOffline: vi.fn<(id: string, value: boolean) => Promise<void>>(
     async () => {},
   ),
+  setRevisionMetadataRequested:
+    vi.fn<(id: string, requested: boolean) => void>(),
   documents: [] as DocumentInfo[],
   document: undefined as DocumentInfo | undefined,
   status: { phase: 'local' as const },
@@ -44,6 +50,7 @@ vi.mock('#/lib/documents/drive/auth', () => ({
   prepareGoogleDriveAuth: () => mocks.prepareAuth(),
   getGoogleDriveAccountId: () => (mocks.connected ? 'account' : undefined),
   isGoogleDriveConnected: () => mocks.connected,
+  isGoogleDriveConfigured: () => mocks.configured,
   subscribeGoogleDriveAuth: (listener: () => void) => {
     mocks.listeners.add(listener)
     return () => {
@@ -63,6 +70,7 @@ vi.mock('#/lib/documents/document-storage', () => ({
 vi.mock('#/lib/documents/sync', () => ({
   documentSessions: new Map(),
   getSaveStatus: () => mocks.status,
+  setRevisionMetadataRequested: mocks.setRevisionMetadataRequested,
   subscribeSaveStatus: () => () => {},
 }))
 
@@ -73,6 +81,7 @@ let workspace: DocumentWorkspaceState
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   mocks.connected = true
+  mocks.configured = true
   mocks.documents = []
   mocks.document = undefined
   mocks.refresh.mockReset()
@@ -85,6 +94,7 @@ beforeEach(() => {
   mocks.storageGet.mockResolvedValue(undefined)
   mocks.setOffline.mockClear()
   mocks.setOffline.mockResolvedValue(undefined)
+  mocks.setRevisionMetadataRequested.mockClear()
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -484,6 +494,130 @@ it('ignores setOfflineAvailable when no document is active', async () => {
   expect(mocks.setOffline).not.toHaveBeenCalled()
 })
 
+it('requests revision metadata while the save status popover is open and releases it on close', async () => {
+  mocks.document = { id: 'doc-1', name: 'Doc 1', updatedAt: 1 }
+  function Harness() {
+    workspace = useDocumentWorkspace()
+    return null
+  }
+  await act(async () => {
+    root.render(
+      <DocumentWorkspaceProvider id="doc-1">
+        <Harness />
+      </DocumentWorkspaceProvider>,
+    )
+    await Promise.resolve()
+  })
+  expect(mocks.setRevisionMetadataRequested).not.toHaveBeenCalledWith(
+    'doc-1',
+    true,
+  )
+
+  await act(async () => {
+    workspace.requestRevisionMetadata(true)
+  })
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenCalledWith('doc-1', true)
+
+  await act(async () => {
+    workspace.requestRevisionMetadata(false)
+  })
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenLastCalledWith(
+    'doc-1',
+    false,
+  )
+})
+
+it('moves a revision metadata request across document switches and releases it when the document closes', async () => {
+  mocks.document = { id: 'doc-1', name: 'Doc 1', updatedAt: 1 }
+  function Harness() {
+    workspace = useDocumentWorkspace()
+    return null
+  }
+  function App() {
+    return (
+      <DocumentWorkspaceProvider id={mocks.document?.id ?? ''}>
+        <Harness />
+      </DocumentWorkspaceProvider>
+    )
+  }
+  await act(async () => {
+    root.render(<App />)
+    await Promise.resolve()
+  })
+  await act(async () => {
+    workspace.requestRevisionMetadata(true)
+  })
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenCalledWith('doc-1', true)
+
+  mocks.document = { id: 'doc-2', name: 'Doc 2', updatedAt: 2 }
+  await act(async () => {
+    root.render(<App />)
+    await Promise.resolve()
+  })
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenCalledWith(
+    'doc-1',
+    false,
+  )
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenCalledWith('doc-2', true)
+
+  mocks.document = undefined
+  await act(async () => {
+    root.render(<App />)
+    await Promise.resolve()
+  })
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenLastCalledWith(
+    'doc-2',
+    false,
+  )
+
+  mocks.document = { id: 'doc-3', name: 'Doc 3', updatedAt: 3 }
+  await act(async () => {
+    root.render(<App />)
+    await Promise.resolve()
+  })
+  expect(mocks.setRevisionMetadataRequested).not.toHaveBeenCalledWith(
+    'doc-3',
+    true,
+  )
+
+  await act(async () => {
+    workspace.requestRevisionMetadata(true)
+  })
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenCalledWith('doc-3', true)
+})
+
+it('releases a revision metadata request when the workspace unmounts', async () => {
+  mocks.document = { id: 'doc-1', name: 'Doc 1', updatedAt: 1 }
+  function Harness() {
+    workspace = useDocumentWorkspace()
+    return null
+  }
+  function App({ mounted }: { mounted: boolean }) {
+    return mounted ? (
+      <DocumentWorkspaceProvider id="doc-1">
+        <Harness />
+      </DocumentWorkspaceProvider>
+    ) : null
+  }
+  await act(async () => {
+    root.render(<App mounted={true} />)
+    await Promise.resolve()
+  })
+  await act(async () => {
+    workspace.requestRevisionMetadata(true)
+  })
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenCalledWith('doc-1', true)
+
+  await act(async () => {
+    root.render(<App mounted={false} />)
+    await Promise.resolve()
+  })
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenLastCalledWith(
+    'doc-1',
+    false,
+  )
+})
+
 it('memoizes workspace value and action callbacks across re-renders when state is unchanged', async () => {
   mocks.document = { id: 'doc-1', name: 'Doc 1', updatedAt: 1 }
   const snapshots: DocumentWorkspaceState[] = []
@@ -525,6 +659,9 @@ it('memoizes workspace value and action callbacks across re-renders when state i
   expect(afterRerender.disconnectDrive).toBe(initial.disconnectDrive)
   expect(afterRerender.saveToDrive).toBe(initial.saveToDrive)
   expect(afterRerender.syncNow).toBe(initial.syncNow)
+  expect(afterRerender.requestRevisionMetadata).toBe(
+    initial.requestRevisionMetadata,
+  )
   expect(afterRerender.setOfflineAvailable).toBe(initial.setOfflineAvailable)
   expect(afterRerender.copyDocument).toBe(initial.copyDocument)
   expect(afterRerender.downloadDocument).toBe(initial.downloadDocument)
@@ -542,4 +679,37 @@ it('memoizes workspace value and action callbacks across re-renders when state i
 
   const afterAction = snapshots[snapshots.length - 1]
   expect(afterAction).toBe(initial)
+})
+
+it('offers an explicit compact download only after a full download exceeds the size limit', async () => {
+  mocks.connected = false
+  mocks.document = { id: 'large', name: 'Large', updatedAt: 1 }
+  const doc = new Doc()
+  const download = vi
+    .spyOn(conceptFile, 'downloadConcept')
+    .mockRejectedValueOnce(new PackageSizeError())
+    .mockResolvedValue(undefined)
+  const error = vi.spyOn(toast, 'error').mockImplementation(() => '')
+  function Harness() {
+    workspace = useDocumentWorkspace()
+    return null
+  }
+  await act(() =>
+    root.render(
+      <DocumentWorkspaceProvider id="large">
+        <Harness />
+      </DocumentWorkspaceProvider>,
+    ),
+  )
+  workspace.documentRef.current = doc
+  await workspace.downloadDocument()
+  expect(error).toHaveBeenCalledOnce()
+  expect(download).toHaveBeenCalledExactlyOnceWith('Large', doc)
+  const action = error.mock.calls[0][1]?.action
+  if (!action || typeof action !== 'object' || !('onClick' in action))
+    throw new Error('Expected a compact download action')
+  expect(action.label).toBe('Download compact copy')
+  action.onClick({} as React.MouseEvent<HTMLButtonElement>)
+  expect(download).toHaveBeenLastCalledWith('Large', doc, 'compact')
+  doc.destroy()
 })

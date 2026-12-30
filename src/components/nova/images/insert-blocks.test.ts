@@ -228,6 +228,9 @@ it('persists all bytes before binding references and synchronizes discrete updat
       blobs.set(descriptor.id, blob)
       return descriptor
     },
+    async putMany(inputs) {
+      return Promise.all(inputs.map((blob) => this.put(blob)))
+    },
     get: async (id) => blobs.get(id),
     list: async () => [],
     importAssets: async () => [],

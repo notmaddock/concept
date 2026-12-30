@@ -9,7 +9,7 @@ import {
   createState,
 } from 'lexical'
 import type { HeadingNode } from '@lexical/rich-text'
-import type { LexicalNode, NodeKey } from 'lexical'
+import type { EditorState, LexicalNode, NodeKey } from 'lexical'
 import { $getPageSetup } from '#/lib/documents/page-setup'
 
 export const contentsTitle = 'Table of contents'
@@ -106,6 +106,20 @@ export function $readOutline(): OutlineHeading[] {
       page,
       level: Number(node.getTag().slice(1)),
     }))
+}
+
+const outlineCache = new WeakMap<EditorState, readonly OutlineHeading[]>()
+
+// One traversal per committed EditorState, shared by every outline consumer.
+export function readOutline(
+  editorState: EditorState,
+): readonly OutlineHeading[] {
+  let outline = outlineCache.get(editorState)
+  if (!outline) {
+    outline = editorState.read($readOutline)
+    outlineCache.set(editorState, outline)
+  }
+  return outline
 }
 
 export function $currentHeading(): NodeKey | null {
