@@ -115,6 +115,7 @@ function DocumentWorkspaceContent({ id }: { id?: string }) {
     connectionRevision,
     openGoogleDrivePicker,
     pickerLoading,
+    downloadDocument,
   } = useDocumentWorkspace()
   const [providersOpen, setProvidersOpen] = useState(false)
   const [outlineContainer, setOutlineContainer] = useState<HTMLElement | null>(
@@ -232,6 +233,7 @@ function DocumentWorkspaceContent({ id }: { id?: string }) {
                       : undefined
                   }
                   onRetry={syncNow}
+                  onDownload={document.drive ? undefined : downloadDocument}
                   onConnect={() => {
                     void connectDrive()
                   }}
