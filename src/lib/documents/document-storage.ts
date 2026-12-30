@@ -1,3 +1,4 @@
+import { tryWithDriveCopyLock, withDriveCopyLock } from './lifecycle-lock'
 import { openPublicationTransport } from './publication'
 import { Doc } from 'yjs'
 import { localDocumentStorage } from './storage'
@@ -34,23 +35,25 @@ export async function refreshDriveDocuments() {
           readOnly: isReadOnly,
         },
       }
-      await localDocumentStorage.patch(
-        id,
-        (current) => ({
-          ...current,
-          importing:
-            current.drive?.fileId === file.id ? undefined : current.importing,
-          readOnly: isReadOnly,
-          drive: current.drive
-            ? { ...current.drive, readOnly: isReadOnly }
-            : undefined,
-          name: current.drive?.dirty ? current.name : initial.name,
-          updatedAt: current.drive?.dirty
-            ? current.updatedAt
-            : initial.updatedAt,
-        }),
-        initial,
-      )
+      await tryWithDriveCopyLock(id, async () => {
+        await localDocumentStorage.patch(
+          id,
+          (current) => ({
+            ...current,
+            importing:
+              current.drive?.fileId === file.id ? undefined : current.importing,
+            readOnly: isReadOnly,
+            drive: current.drive
+              ? { ...current.drive, readOnly: isReadOnly }
+              : undefined,
+            name: current.drive?.dirty ? current.name : initial.name,
+            updatedAt: current.drive?.dirty
+              ? current.updatedAt
+              : initial.updatedAt,
+          }),
+          initial,
+        )
+      })
     }),
   )
   return new Set(files.map((file) => `G${file.id}`))
@@ -58,7 +61,9 @@ export async function refreshDriveDocuments() {
 
 async function ensureDocument(id: string, resourceKey?: string) {
   const existing = await localDocumentStorage.get(id)
-  if (existing) {
+  const staged =
+    existing?.importing && existing.drive && id === `G${existing.drive.fileId}`
+  if (existing && !staged) {
     if (resourceKey && existing.drive?.resourceKey !== resourceKey)
       return localDocumentStorage.patch(id, (current) => ({
         ...current,
@@ -67,7 +72,11 @@ async function ensureDocument(id: string, resourceKey?: string) {
     return existing
   }
   if (!id.startsWith('G')) return existing
-  const { file } = await getFileMetadata(id.slice(1), undefined, resourceKey)
+  const { file } = await getFileMetadata(
+    id.slice(1),
+    undefined,
+    resourceKey ?? existing?.drive?.resourceKey,
+  )
   const isReadOnly = isDriveFileReadOnly(file)
   const info = {
     id,
@@ -81,7 +90,22 @@ async function ensureDocument(id: string, resourceKey?: string) {
       resourceKey,
     },
   }
-  return localDocumentStorage.patch(id, (current) => current, info)
+  return withDriveCopyLock(id, () =>
+    localDocumentStorage.patch(
+      id,
+      (current) => {
+        if (current.drive?.fileId !== file.id) return current
+        return {
+          ...current,
+          importing: undefined,
+          drive: resourceKey
+            ? { ...current.drive, resourceKey }
+            : current.drive,
+        }
+      },
+      info,
+    ),
+  )
 }
 
 export const documentStorage: DocumentStorage = {

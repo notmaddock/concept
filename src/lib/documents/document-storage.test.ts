@@ -159,6 +159,26 @@ it('registers a directly opened Drive identity without generating a local ID', a
   expect(readConceptFile).not.toHaveBeenCalled()
 })
 
+it('recovers a staged Drive file on direct open without a listing', async () => {
+  await localDocumentStorage.put({ ...info, importing: true })
+  expect(await documentStorage.list()).toEqual([])
+  const recovered = await documentStorage.get(info.id, 'picker-key')
+  expect(getFileMetadata).toHaveBeenCalledWith(
+    info.drive!.fileId,
+    undefined,
+    'picker-key',
+  )
+  expect(recovered?.importing).toBeUndefined()
+  expect(recovered?.drive?.resourceKey).toBe('picker-key')
+  const { doc, session } = open()
+  await session.whenSynced
+  expect(encodeStateAsUpdate(doc)).toEqual(encodeStateAsUpdate(remote))
+  expect(await documentStorage.list()).toEqual([
+    expect.objectContaining({ id: info.id }),
+  ])
+  expect(listConceptFiles).not.toHaveBeenCalled()
+})
+
 it('opens the remote Yjs content before initialization can add another paragraph', async () => {
   const { doc, session } = open()
   await session.whenSynced

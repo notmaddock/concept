@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   folders: vi.fn(),
   list: vi.fn(),
-  put: vi.fn(),
+  patch: vi.fn(),
   open: vi.fn(),
   flush: vi.fn(),
   destroy: vi.fn(),
@@ -54,12 +54,15 @@ vi.mock('#/lib/documents/storage', async () => {
   return {
     localDocumentStorage: {
       ...storage.localDocumentStorage,
-      put: mocks.put,
+      patch: mocks.patch,
       open: mocks.open,
     },
   }
 })
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 const harness = setupTestRoot()
 let doc: Doc
 let sourceAssets: AssetRecord[]
@@ -105,7 +108,8 @@ beforeEach(() => {
     etag: '"new"',
   })
   mocks.folders.mockResolvedValue([])
-  mocks.put.mockResolvedValue(undefined)
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  mocks.patch.mockImplementation(localDocumentStorage.patch)
   mocks.flush.mockResolvedValue(undefined)
   mocks.destroy.mockResolvedValue(undefined)
   mocks.open.mockImplementation((id: string, target: Doc) => {
@@ -163,7 +167,7 @@ it('saves in the selected folder and flushes the local copy before opening it', 
     expect.any(Uint8Array),
     'folder-id',
   )
-  expect(mocks.put).toHaveBeenCalledWith(
+  expect(await localDocumentStorage.get('Gremote-id')).toEqual(
     expect.objectContaining({
       id: 'Gremote-id',
       drive: expect.objectContaining({
@@ -175,9 +179,11 @@ it('saves in the selected folder and flushes the local copy before opening it', 
       }),
     }),
   )
-  expect(mocks.put.mock.calls[0][0]).toMatchObject({ importing: true })
-  expect(mocks.put.mock.calls.at(-1)![0].importing).toBeUndefined()
-  expect(mocks.put.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(
+  expect(mocks.patch.mock.calls[0][2]).toMatchObject({ importing: true })
+  expect(
+    (await localDocumentStorage.get('Gremote-id'))?.importing,
+  ).toBeUndefined()
+  expect(mocks.patch.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(
     mocks.flush.mock.invocationCallOrder[0],
   )
   expect(mocks.flush).toHaveBeenCalledOnce()
@@ -188,7 +194,7 @@ it('saves in the selected folder and flushes the local copy before opening it', 
 })
 
 it('retries local setup without creating a duplicate Drive file', async () => {
-  mocks.put
+  mocks.patch
     .mockRejectedValueOnce(new Error('Local storage is unavailable.'))
     .mockRejectedValueOnce(new Error('Local storage is unavailable.'))
   await render()
@@ -217,8 +223,6 @@ it('retries local setup without creating a duplicate Drive file', async () => {
 })
 
 it('recovers a staged Drive copy on refresh after closing a failed asset import', async () => {
-  vi.stubGlobal('indexedDB', new IDBFactory())
-  mocks.put.mockImplementation(localDocumentStorage.put)
   const blob = new Blob(['asset'])
   sourceAssets.push({ descriptor: await describeAsset(blob), blob })
   mocks.importAssets.mockRejectedValueOnce(new Error('Asset import failed'))
@@ -248,6 +252,65 @@ it('recovers a staged Drive copy on refresh after closing a failed asset import'
   ])
   expect(mocks.create).toHaveBeenCalledOnce()
   expect(doc.get('root', XmlText).toString()).toBe('Original content')
+})
+
+it('keeps an active import hidden during refresh and preserves concurrent metadata on completion', async () => {
+  const gate = Promise.withResolvers<void>()
+  mocks.importAssets.mockReturnValueOnce(gate.promise)
+  mocks.list.mockResolvedValue([{ id: 'remote-id', name: 'Original.concept' }])
+  await render()
+  await click('Save in My Drive')
+  await waitForAct(() => expect(mocks.importAssets).toHaveBeenCalledOnce())
+  try {
+    await refreshDriveDocuments()
+    expect(await localDocumentStorage.list()).toEqual([])
+    await localDocumentStorage.patch('Gremote-id', (current) => ({
+      ...current,
+      name: 'Pending rename',
+      readOnly: true,
+      drive: {
+        ...current.drive!,
+        dirty: true,
+        offlineAvailable: true,
+        etag: '"later"',
+        readOnly: true,
+      },
+    }))
+  } finally {
+    gate.resolve()
+  }
+  await waitForAct(() => expect(onSaved).toHaveBeenCalledOnce())
+  const [ready] = await localDocumentStorage.list()
+  expect(ready).toMatchObject({
+    name: 'Pending rename',
+    readOnly: true,
+    drive: {
+      dirty: true,
+      offlineAvailable: true,
+      etag: '"later"',
+      readOnly: true,
+    },
+  })
+  expect(onSaved).toHaveBeenCalledWith(ready)
+})
+
+it('opens the recovered copy without restaging it when the dialog retries', async () => {
+  mocks.importAssets.mockRejectedValueOnce(new Error('Asset import failed'))
+  await render()
+  await click('Save in My Drive')
+  await waitForAct(() => expect(toast.error).toHaveBeenCalledOnce())
+  mocks.list.mockResolvedValue([{ id: 'remote-id', name: 'Original.concept' }])
+  await refreshDriveDocuments()
+  const edited = await localDocumentStorage.patch('Gremote-id', (current) => ({
+    ...current,
+    name: 'Edited elsewhere',
+    drive: { ...current.drive!, dirty: true, etag: '"later"' },
+  }))
+  await click('Open saved document')
+  await waitForAct(() => expect(onSaved).toHaveBeenCalledWith(edited))
+  expect(await localDocumentStorage.list()).toEqual([edited])
+  expect(mocks.importAssets).toHaveBeenCalledOnce()
+  expect(mocks.create).toHaveBeenCalledOnce()
 })
 
 it('keeps a missing-validator creation addressable and never creates it twice', async () => {
