@@ -1,6 +1,8 @@
 import { applyUpdate, Doc, encodeStateAsUpdate } from 'yjs'
 import { toast } from 'sonner'
 import {
+  assertPackageFits,
+  PackageSizeError,
   snapshotRevision,
   writePackage,
   PackageValidationError,
@@ -11,6 +13,7 @@ import {
   documentAssets,
   IncompleteAssetsError,
 } from './working'
+import type { AssetDescriptor } from './assets'
 import { assetRetryPolicy } from './limits'
 import { collectReferences } from './references'
 import { readConcept, decodeUpdate, parseConcept } from './concept-file'
@@ -119,6 +122,7 @@ export class DocumentSync {
   private acknowledged?: string
   private remoteFilename?: string
   private retryCount = 0
+  private sizeBlocked = false
   private metadataVersion = 0
   private unsubscribePublication?: () => void
   private unsubscribeRealtime?: () => void
@@ -251,12 +255,10 @@ export class DocumentSync {
       try {
         await this.download()
       } catch (error) {
-        this.fail(error, false)
-        if (
-          !(this.info.drive.offlineAvailable || this.dirty) ||
-          !hasCachedContent
-        )
-          throw error
+        const keepLocal =
+          (this.info.drive.offlineAvailable || this.dirty) && hasCachedContent
+        this.fail(error, error instanceof PackageSizeError && keepLocal)
+        if (!keepLocal) throw error
       }
     } else if (
       this.doc.getMap<string>('metadata').get('name') !== this.info.name
@@ -302,7 +304,7 @@ export class DocumentSync {
       this.requestUrgentSave()
     })
     this.unsubscribePublication = this.publication?.subscribe(() => {
-      if (this.info.drive && isGoogleDriveConnected()) this.check()
+      if (this.info.drive && isGoogleDriveConnected()) void this.sync(true)
     })
     if (this.info.drive && !this.background) {
       this.unsubscribeLiveCollaboration = subscribeLiveCollaboration(() => {
@@ -328,6 +330,7 @@ export class DocumentSync {
 
   private changed = () => {
     ++this.version
+    this.sizeBlocked = false
     if (this.isReadOnly) {
       this.runMissingCheckNow()
       return
@@ -461,7 +464,8 @@ export class DocumentSync {
   }
 
   private schedule() {
-    if (this.stopped || !this.info.drive || this.isReadOnly) return
+    if (this.stopped || !this.info.drive || this.isReadOnly || this.sizeBlocked)
+      return
     clearTimeout(this.idle)
     this.idle = setTimeout(() => {
       void this.sync()
@@ -473,7 +477,7 @@ export class DocumentSync {
   }
 
   private check = () => {
-    void this.sync(true)
+    if (!this.sizeBlocked) void this.sync(true)
   }
 
   private async download(initial?: DriveFileVersion) {
@@ -495,11 +499,6 @@ export class DocumentSync {
     if (parsed.kind !== 'complete')
       throw new IncompleteAssetsError(parsed.missingAssets)
     const incoming = parsed.snapshot
-    await documentAssets(this.doc)?.importAssets(
-      incoming.assets,
-      this.abort.signal,
-    )
-    if (this.isStopped()) return
     // Canonicalize the remote snapshot separately: local edits must never become
     // acknowledged merely because they were present when a download completed.
     const snapshot = new Doc()
@@ -508,13 +507,51 @@ export class DocumentSync {
       const embeddedName = incoming.name
       const remoteName = remote.file.name.replace(/\.concept$/i, '')
       const previousName = this.remoteFilename?.replace(/\.concept$/i, '')
-      const localName = documentName(this.doc, this.info.name)
-      const name =
-        previousName !== undefined &&
-        localName !== previousName &&
-        remoteName === previousName
+      const mergedName = () => {
+        const localName = documentName(this.doc, this.info.name)
+        return previousName !== undefined &&
+          localName !== previousName &&
+          remoteName === previousName
           ? localName
           : remoteName
+      }
+      const checkMerge = (inventory: ReadonlyArray<AssetDescriptor>) => {
+        // Check a disposable merge before either the new bytes or the remote
+        // Yjs changes become part of the local working copy.
+        const merged = new Doc()
+        try {
+          applyUpdate(merged, encodeStateAsUpdate(this.doc))
+          applyUpdate(merged, incoming.update)
+          const name = mergedName()
+          const metadata = merged.getMap<string>('metadata')
+          if (metadata.get('name') !== name) metadata.set('name', name)
+          assertPackageFits(
+            name,
+            encodeStateAsUpdate(merged).byteLength,
+            inventory,
+          )
+        } catch (error) {
+          if (!(error instanceof PackageSizeError)) throw error
+          this.etag = undefined
+          throw new PackageSizeError(
+            'Combining these changes would exceed the package size limit. Download your local changes and split the content into separate documents.',
+          )
+        } finally {
+          merged.destroy()
+        }
+      }
+      const repository = documentAssets(this.doc)
+      if (repository) {
+        await repository.importAssets(
+          incoming.assets,
+          this.abort.signal,
+          checkMerge,
+        )
+      } else {
+        checkMerge([])
+      }
+      if (this.isStopped()) return
+      const name = mergedName()
       applyUpdate(this.doc, incoming.update)
       if (this.doc.getMap<string>('metadata').get('name') !== name) {
         this.doc.getMap<string>('metadata').set('name', name)
@@ -567,11 +604,16 @@ export class DocumentSync {
       if (checkRemote) this.reconcileAgain = true
       return this.running
     }
-    if (this.stopped || !this.info.drive || (!this.dirty && !checkRemote))
+    if (
+      this.stopped ||
+      !this.info.drive ||
+      ((!this.dirty || this.sizeBlocked) && !checkRemote)
+    )
       return Promise.resolve()
     clearTimeout(this.idle)
     clearTimeout(this.deadline)
     this.deadline = undefined
+    this.sizeBlocked = false
     this.running = this.run(checkRemote)
       .catch((error: unknown) => this.fail(error))
       .finally(() => {
@@ -622,6 +664,7 @@ export class DocumentSync {
       this.publish('saving')
       await this.persistence.flush?.()
       let snapshot
+      let snapshotVersion = this.version
       try {
         snapshot = await captureSnapshot(
           documentName(this.doc, this.info.name),
@@ -632,6 +675,7 @@ export class DocumentSync {
         this.waitingForAssets = true
         this.publish('reconciling')
         await this.download()
+        snapshotVersion = this.version
         snapshot = await captureSnapshot(
           documentName(this.doc, this.info.name),
           this.doc,
@@ -698,6 +742,11 @@ export class DocumentSync {
         this.publishSyncState()
         return
       } catch (error) {
+        if (
+          error instanceof PackageSizeError &&
+          snapshotVersion !== this.version
+        )
+          continue
         if (!(error instanceof DriveError) || error.status !== 412) throw error
         this.publish('reconciling')
         await this.download()
@@ -711,6 +760,20 @@ export class DocumentSync {
 
   private fail(error: unknown, notify = true) {
     notify &&= this.actionRecovery === 0
+    if (error instanceof PackageSizeError) {
+      this.sizeBlocked = true
+      clearTimeout(this.idle)
+      clearTimeout(this.deadline)
+      this.deadline = undefined
+      clearTimeout(this.missingTimer)
+      this.missingTimer = undefined
+      this.urgent = false
+      this.reconcileAgain = false
+      this.publish('error', error.message)
+      if (notify && !this.stopped)
+        toast.error(error.message, { id: `drive-sync:${this.info.id}` })
+      return
+    }
     if (error instanceof IncompleteAssetsError) {
       this.waitingForAssets = true
       this.publish('missing-assets')
@@ -830,7 +893,7 @@ export class DocumentSync {
       document.visibilityState === 'hidden'
     )
       return
-    if (this.missingTimer) return
+    if (this.missingTimer || this.sizeBlocked) return
     let required
     try {
       required = collectReferences(encodeStateAsUpdate(this.doc))
@@ -843,6 +906,7 @@ export class DocumentSync {
         if (
           this.stopped ||
           this.missingTimer ||
+          this.sizeBlocked ||
           !navigator.onLine ||
           document.visibilityState === 'hidden'
         )

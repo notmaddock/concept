@@ -299,9 +299,9 @@ it('owns transferred bytes before inserting the entire selected tree into a boun
     expect(requestSave).not.toHaveBeenCalled()
     expect(editor.getEditorState().toJSON()).toEqual(before)
     html = validHtml
-    vi.spyOn(repository, 'put').mockRejectedValueOnce(
-      new Error('Quota exceeded'),
-    )
+    const putMany = vi
+      .spyOn(repository, 'putMany')
+      .mockRejectedValueOnce(new Error('Quota exceeded'))
     await act(async () => {
       editor.dispatchCommand(
         PASTE_COMMAND,
@@ -309,7 +309,10 @@ it('owns transferred bytes before inserting the entire selected tree into a boun
           cancelable: true,
         }) as unknown as ClipboardEvent,
       )
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await vi.waitFor(() => expect(putMany).toHaveBeenCalledOnce(), {
+        timeout: 3000,
+        interval: 10,
+      })
     })
     expect(requestSave).not.toHaveBeenCalled()
     expect(editor.getEditorState().toJSON()).toEqual(before)

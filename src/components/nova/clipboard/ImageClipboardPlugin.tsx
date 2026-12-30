@@ -55,6 +55,14 @@ export function ImageClipboardPlugin() {
           ? error.message
           : 'Could not transfer clipboard content.',
       )
+    const reportPreservedCut = (error: unknown) =>
+      report(
+        new Error(
+          `The cut failed and the selection was kept: ${
+            error instanceof Error ? error.message : 'clipboard transfer failed'
+          }`,
+        ),
+      )
     const updateAtBookmark = (
       bookmark: SelectionBookmark,
       commit: () => void,
@@ -134,26 +142,40 @@ export function ImageClipboardPlugin() {
         typeof ClipboardItem === 'undefined' ||
         typeof clipboard?.write !== 'function'
       ) {
-        if (writeFallback()) commitCut(captureSelectionBookmark(editor))
-        report(
-          new Error(
-            'This browser cannot copy embedded images. Download a Concept document instead.',
-          ),
-        )
+        // A cut must not place non-portable HTML on the clipboard; only copy
+        // keeps the text/HTML fallback.
+        if (cut) event?.preventDefault()
+        else writeFallback()
+        if (cut)
+          reportPreservedCut(
+            new Error(
+              'This browser cannot transfer embedded images. Download a Concept document instead.',
+            ),
+          )
+        else
+          report(
+            new Error(
+              'This browser cannot copy embedded images. Download a Concept document instead.',
+            ),
+          )
         return true
       }
       let pin: { release: () => void } | undefined
       try {
         pin = documentAssets(media.doc)?.pin(captured.ids)
       } catch (error) {
-        if (writeFallback()) commitCut(captureSelectionBookmark(editor))
-        report(error)
+        if (cut) event?.preventDefault()
+        else writeFallback()
+        if (cut) reportPreservedCut(error)
+        else report(error)
         return true
       }
       event?.preventDefault()
       let unavailable = false
       const prepare = async () => {
-        const data = await resolveImageData(captured.ids, media.resolver, true)
+        // A cut requires every image to resolve; missing bytes reject instead of
+        // writing placeholder content to the clipboard.
+        const data = await resolveImageData(captured.ids, media.resolver, !cut)
         unavailable = [...data.values()].some((value) => value === null)
         const assets = Object.fromEntries(data)
         return fragmentHtml(embedImageData(captured.html, data), {
@@ -167,7 +189,10 @@ export function ImageClipboardPlugin() {
       const html = prepare().then(
         (value) => new Blob([value], { type: 'text/html' }),
       )
-      void html.catch(() => clipboard.writeText(captured.text)).catch(() => {})
+      if (!cut)
+        void html
+          .catch(() => clipboard.writeText(captured.text))
+          .catch(() => {})
       let write: Promise<void>
       try {
         write = clipboard.write([
@@ -178,19 +203,23 @@ export function ImageClipboardPlugin() {
         ])
       } catch (error) {
         void html.finally(() => pin?.release()).catch(() => {})
-        report(error)
+        if (cut) reportPreservedCut(error)
+        else report(error)
         return true
       }
       void Promise.allSettled([html, write]).then(() => pin?.release())
-      void write
+      void Promise.all([html, write])
         .then(() => {
           if (unavailable)
             toast.info(
               'Some copied images are unavailable. Their placements were preserved.',
             )
-          commitCut(bookmark)
+          else commitCut(bookmark)
         })
-        .catch(report)
+        .catch((error) => {
+          if (cut) reportPreservedCut(error)
+          else report(error)
+        })
       return true
     }
     const cleanups = [
