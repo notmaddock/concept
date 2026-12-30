@@ -4,9 +4,12 @@ import { applyUpdate, Doc, encodeStateAsUpdate, XmlText } from 'yjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   documentStorage,
+  downloadDocumentRecoveryCopy,
   refreshDriveDocuments,
   setDocumentOfflineAvailable,
 } from './document-storage'
+import { downloadConcept } from './concept-file'
+import type * as conceptFileModule from './concept-file'
 import { localDocumentStorage } from './storage'
 import type { DocumentInfo, DocumentPersistence } from './storage'
 import { documentSessions, getSaveStatus } from './sync'
@@ -57,6 +60,11 @@ vi.mock('./drive/api', () => ({
   trashConceptFile: vi.fn(),
   updateConceptFile: vi.fn(),
 }))
+
+vi.mock('./concept-file', async (importOriginal) => {
+  const original = await importOriginal<typeof conceptFileModule>()
+  return { ...original, downloadConcept: vi.fn(async () => {}) }
+})
 
 function legacyBytes(name: string, doc: Doc) {
   return new Uint8Array(new TextEncoder().encode(serializeConcept(name, doc)))
@@ -413,6 +421,48 @@ it('deletes local registration without trashing remote file when document is rea
   await documentStorage.delete(info.id)
   expect(trashConceptFile).not.toHaveBeenCalled()
   expect(await localDocumentStorage.get(info.id)).toBeUndefined()
+})
+
+it('deletes a local-only document without trashing anything in Drive', async () => {
+  const local = await localDocumentStorage.create()
+  await documentStorage.delete(local.id)
+  expect(trashConceptFile).not.toHaveBeenCalled()
+  expect(await localDocumentStorage.get(local.id)).toBeUndefined()
+})
+
+it('downloads a recovery copy that includes unpublished local changes', async () => {
+  const savedRevision = await snapshotRevision(
+    await captureSnapshot(info.name, remote),
+  )
+  await cache({ ...info.drive!, dirty: true, savedRevision })
+  const editor = new Doc()
+  docs.push(editor)
+  const persistence = localDocumentStorage.open(info.id, editor)
+  try {
+    await persistence.whenSynced
+    editor.getMap('settings').set('unsynced-edit', 'recovery copy')
+    await persistence.flush?.()
+  } finally {
+    await persistence.destroy()
+  }
+  let captured: unknown
+  vi.mocked(downloadConcept).mockImplementationOnce(async (_name, doc) => {
+    captured = doc.getMap('settings').get('unsynced-edit')
+  })
+  await downloadDocumentRecoveryCopy(info.id)
+  expect(vi.mocked(downloadConcept).mock.calls[0]?.[0]).toBe(info.name)
+  expect(captured).toBe('recovery copy')
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    drive: { dirty: true },
+  })
+  expect(trashConceptFile).not.toHaveBeenCalled()
+})
+
+it('rejects a recovery copy for a missing document without downloading', async () => {
+  await expect(downloadDocumentRecoveryCopy('missing')).rejects.toThrow(
+    'Document not found',
+  )
+  expect(downloadConcept).not.toHaveBeenCalled()
 })
 
 it('does not mark read-only documents dirty when clearing content for offline eviction', async () => {
