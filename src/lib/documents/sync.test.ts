@@ -1037,10 +1037,90 @@ it('computes the latest revision on demand when revision metadata is requested',
   expect(getSaveStatus(info.id).revision).toBe(await hashing(latest))
 
   setRevisionMetadataRequested(info.id, false)
+  expect(getSaveStatus(info.id).revision).toBeUndefined()
+  expect(getSaveStatus(info.id).size).toBeUndefined()
   hashing.mockClear()
   local.getText('root').insert(0, 'closed ')
   await vi.advanceTimersByTimeAsync(1)
   expect(hashing).not.toHaveBeenCalled()
+  expect(getSaveStatus(info.id).revision).toBeUndefined()
+  expect(getSaveStatus(info.id).size).toBeUndefined()
+
+  setRevisionMetadataRequested(info.id, true)
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  const reopened = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await hashing(reopened))
+})
+
+it('picks up a revision metadata request that arrives before the session registers', async () => {
+  info.drive = undefined
+  setRevisionMetadataRequested(info.id, true)
+  await start()
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  const expected = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await snapshotRevision(expected))
+})
+
+it('keeps the revision metadata request across a session restart', async () => {
+  info.drive = undefined
+  setRevisionMetadataRequested(info.id, true)
+  await start()
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  await session.stop()
+  expect(getSaveStatus(info.id)).toEqual({ phase: 'loading' })
+  session = new DocumentSync(info, local, {
+    whenSynced: Promise.resolve(),
+    flush,
+    destroy: async () => {},
+  })
+  await session.start()
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  const expected = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await snapshotRevision(expected))
+})
+
+it('never computes display revision metadata for background sessions', async () => {
+  info.drive = undefined
+  session = new DocumentSync(
+    info,
+    local,
+    { whenSynced: Promise.resolve(), flush, destroy: async () => {} },
+    undefined,
+    true,
+  )
+  const hashing = vi.mocked(snapshotRevision)
+  hashing.mockClear()
+  session.setRevisionMetadataRequested(true)
+  await session.start()
+  local.getText('root').insert(0, 'background ')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(getSaveStatus(info.id).phase).toBe('loading')
+  expect(hashing).not.toHaveBeenCalled()
+})
+
+it('skips revision metadata refresh during transient save phases', async () => {
+  info.drive = undefined
+  await start()
+  const hashing = vi.mocked(snapshotRevision)
+  hashing.mockClear()
+  const finishing = deferred<void>()
+  const entered = deferred<void>()
+  flush.mockImplementationOnce(() => {
+    entered.resolve()
+    return finishing.promise
+  })
+  local.getText('root').insert(0, 'slow ')
+  await entered.promise
+  expect(getSaveStatus(info.id).phase).toBe('saving')
+  setRevisionMetadataRequested(info.id, true)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(hashing).not.toHaveBeenCalled()
+  finishing.resolve()
+  await vi.advanceTimersByTimeAsync(1)
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  expect(hashing).toHaveBeenCalled()
+  const expected = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await hashing(expected))
 })
 
 it('keeps Drive revision comparisons intact while display metadata stays deferred', async () => {

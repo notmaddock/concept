@@ -167,7 +167,6 @@ export class DocumentSync {
     this.dirty = info.drive?.dirty ?? false
     this.etag = info.drive?.etag
     this.remoteFilename = info.drive?.remoteFilename
-    this.revisionMetadataRequested = revisionMetadataRequests.has(info.id)
     this.realtimeProvider = realtime
     if (realtime && !background) {
       realtimeProviders.set(info.id, realtime)
@@ -205,12 +204,17 @@ export class DocumentSync {
 
   private publish(phase: SaveStatus['phase'], error?: string) {
     if (this.isStopped()) return
-    const status = {
+    const requested = !this.background && this.revisionMetadataRequested
+    const status: SaveStatus = {
       ...this.saveStatus,
       phase,
       error,
       etag: this.etag,
       readOnly: this.isReadOnly,
+    }
+    if (!requested) {
+      status.revision = undefined
+      status.size = undefined
     }
     this.setStatus(status)
     if (
@@ -220,17 +224,39 @@ export class DocumentSync {
       phase === 'reconciling'
     )
       return
-    if (!this.revisionMetadataRequested) return
+    if (!requested) return
     void this.refreshRevisionMetadata()
   }
 
   setRevisionMetadataRequested(requested: boolean) {
+    if (this.background) return
     if (this.revisionMetadataRequested === requested) return
     this.revisionMetadataRequested = requested
-    if (requested) void this.refreshRevisionMetadata()
+    ++this.metadataVersion
+    if (requested) {
+      void this.refreshRevisionMetadata()
+    } else if (
+      this.saveStatus.revision !== undefined ||
+      this.saveStatus.size !== undefined
+    ) {
+      this.setStatus({
+        ...this.saveStatus,
+        revision: undefined,
+        size: undefined,
+      })
+    }
   }
 
   private refreshRevisionMetadata() {
+    if (this.background) return
+    const phase = this.saveStatus.phase
+    if (
+      phase === 'loading' ||
+      phase === 'saving' ||
+      phase === 'pending' ||
+      phase === 'reconciling'
+    )
+      return
     const version = ++this.metadataVersion
     return this.content()
       .then(async (snapshot) => ({
@@ -342,11 +368,17 @@ export class DocumentSync {
     } else if (this.dirty && !this.isReadOnly) this.schedule()
     window.addEventListener('focus', this.check)
     window.addEventListener('online', this.check)
-    if (!this.background) documentSessions.set(this.info.id, this)
+    if (!this.background) {
+      documentSessions.set(this.info.id, this)
+      this.setRevisionMetadataRequested(
+        revisionMetadataRequests.has(this.info.id),
+      )
+    }
   }
 
   private changed = () => {
     ++this.version
+    ++this.metadataVersion
     if (this.isReadOnly) {
       this.runMissingCheckNow()
       return
@@ -947,9 +979,7 @@ export class DocumentSync {
       await (this.info.drive
         ? this.persistMetadata()
         : this.persistence.flush?.())
-    if (!this.background) {
-      revisionMetadataRequests.delete(this.info.id)
-      if (!documentSessions.has(this.info.id)) clearSaveStatus(this.info.id)
-    }
+    if (!this.background && !documentSessions.has(this.info.id))
+      clearSaveStatus(this.info.id)
   }
 }
