@@ -3,7 +3,7 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { Doc } from 'yjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { localDocumentStorage } from './storage'
-import type { DocumentPersistence } from './storage'
+import type { DocumentChange, DocumentPersistence } from './storage'
 
 let sessions: Array<DocumentPersistence>
 let docs: Array<Doc>
@@ -299,4 +299,99 @@ it('batches metadata persistence during rapid Drive edits and reports sync failu
     readSpy.mockRestore()
     patchSpy.mockRestore()
   }
+})
+
+it('folds duplicate patchMany entries for one id into a single write and notification', async () => {
+  const document = await localDocumentStorage.create()
+  const listener = vi.fn<(change: DocumentChange) => void>()
+  const unsubscribe = localDocumentStorage.subscribe(listener)
+  const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put')
+  try {
+    const written = await localDocumentStorage.patchMany([
+      { id: document.id, update: (current) => ({ ...current, name: 'First' }) },
+      {
+        id: document.id,
+        update: (current) => ({ ...current, name: `${current.name} second` }),
+      },
+      {
+        id: document.id,
+        update: (current) => ({ ...current, name: `${current.name}!` }),
+      },
+    ])
+    expect(written).toEqual([
+      expect.objectContaining({ id: document.id, name: 'First second!' }),
+    ])
+    expect(
+      (putSpy.mock.contexts as Array<{ name: string }>).filter(
+        (context) => context.name === 'documents',
+      ),
+    ).toHaveLength(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledWith({
+      type: 'upsert',
+      document: expect.objectContaining({
+        id: document.id,
+        name: 'First second!',
+      }),
+    })
+    expect(await localDocumentStorage.get(document.id)).toMatchObject({
+      name: 'First second!',
+    })
+  } finally {
+    unsubscribe()
+    putSpy.mockRestore()
+  }
+})
+
+it('skips the write and notification when folded duplicate entries leave the record unchanged', async () => {
+  const document = await localDocumentStorage.create()
+  const listener = vi.fn<(change: DocumentChange) => void>()
+  const unsubscribe = localDocumentStorage.subscribe(listener)
+  const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put')
+  try {
+    const written = await localDocumentStorage.patchMany([
+      {
+        id: document.id,
+        update: (current) => ({ ...current, name: 'Temporary' }),
+      },
+      {
+        id: document.id,
+        update: (current) => ({ ...current, name: document.name }),
+      },
+    ])
+    expect(written).toEqual([])
+    expect(putSpy).not.toHaveBeenCalled()
+    expect(listener).not.toHaveBeenCalled()
+    expect(await localDocumentStorage.get(document.id)).toMatchObject({
+      name: document.name,
+    })
+  } finally {
+    unsubscribe()
+    putSpy.mockRestore()
+  }
+})
+
+it('aborts the patchMany transaction and rejects with the update error', async () => {
+  const keep = await localDocumentStorage.create()
+  const broken = await localDocumentStorage.create()
+  await expect(
+    localDocumentStorage.patchMany([
+      {
+        id: keep.id,
+        update: (current) => ({ ...current, name: 'Rolled back' }),
+      },
+      {
+        id: broken.id,
+        update: () => {
+          throw new Error('update failed')
+        },
+      },
+    ]),
+  ).rejects.toThrow('update failed')
+  expect(await localDocumentStorage.get(keep.id)).toMatchObject({
+    name: 'Untitled document',
+  })
+  expect(await localDocumentStorage.get(broken.id)).toMatchObject({
+    name: 'Untitled document',
+  })
 })

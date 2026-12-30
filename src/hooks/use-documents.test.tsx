@@ -204,6 +204,61 @@ it('applies deletes inside a batch and closes the open document', async () => {
   expect(navigate).toHaveBeenCalledWith({ to: '/' })
 })
 
+it('does not navigate when a batch re-upserts the open document after deleting it', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  await act(async () =>
+    listener({
+      type: 'batch',
+      changes: [
+        { type: 'delete', id: first.id },
+        { type: 'upsert', document: { ...first, name: 'Back again' } },
+      ],
+    }),
+  )
+  expect(navigate).not.toHaveBeenCalled()
+  expect(actions.document).toEqual({ ...first, name: 'Back again' })
+})
+
+it('navigates once when a batch deletes the open document repeatedly', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  await act(async () =>
+    listener({
+      type: 'batch',
+      changes: [
+        { type: 'delete', id: first.id },
+        { type: 'delete', id: first.id },
+      ],
+    }),
+  )
+  expect(navigate).toHaveBeenCalledTimes(1)
+  expect(navigate).toHaveBeenCalledWith({ to: '/' })
+  expect(actions.document).toBeUndefined()
+})
+
+it('ignores empty batches and skips sorting for delete-only batches', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  const sortSpy = vi.spyOn(Array.prototype, 'sort')
+  try {
+    await act(async () => listener({ type: 'batch', changes: [] }))
+    expect(sortSpy).not.toHaveBeenCalled()
+    expect(actions.documents).toEqual([first, second])
+    await act(async () =>
+      listener({
+        type: 'batch',
+        changes: [{ type: 'delete', id: second.id }],
+      }),
+    )
+    expect(sortSpy).not.toHaveBeenCalled()
+    expect(actions.documents).toEqual([first])
+    expect(navigate).not.toHaveBeenCalled()
+  } finally {
+    sortSpy.mockRestore()
+  }
+})
+
 it('preserves changes received while a library reconciliation is in flight', async () => {
   let resolveRead!: (items: (typeof first)[]) => void
   vi.mocked(storage.list).mockReturnValue(
