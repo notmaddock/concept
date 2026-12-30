@@ -11,23 +11,36 @@ import {
   syncYjsChangesToLexical,
 } from '@lexical/yjs'
 import { applyUpdate, Doc, encodeStateAsUpdate } from 'yjs'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { LocalProvider } from '#/lib/documents/local-provider'
 import type { AssetId } from '#/lib/documents/assets'
 import { DocumentMediaContext } from '../media/document-media-context'
 import type { DocumentMediaSession } from '../media/document-media-context'
+import { useDocumentAsset } from '../media/use-document-asset'
+import { useRenderableImage } from '../images/use-renderable-image'
 import { $createImageNode, ImageNode } from './ImageNode'
 
 vi.mock('../images/use-renderable-image', () => ({
-  useRenderableImage: () => ({ url: undefined, failure: undefined }),
+  useRenderableImage: vi.fn(() => ({ url: undefined, failure: undefined })),
 }))
 
 vi.mock('../media/use-document-asset', () => ({
-  useDocumentAsset: () => ({
+  useDocumentAsset: vi.fn(() => ({
     state: { state: 'available', blob: new Blob(['image']) },
     retry: vi.fn(),
-  }),
+  })),
 }))
+
+beforeEach(() => {
+  vi.mocked(useRenderableImage).mockReturnValue({
+    url: undefined,
+    failure: undefined,
+  })
+  vi.mocked(useDocumentAsset).mockReturnValue({
+    state: { state: 'available', blob: new Blob(['image']) },
+    retry: vi.fn(),
+  })
+})
 
 it('commits mounted metadata controls through bidirectional Yjs and persisted reload', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -146,11 +159,12 @@ it('commits mounted metadata controls through bidirectional Yjs and persisted re
       alignment: 'right',
     })
     expect(
-      container.querySelector<HTMLElement>('[role="button"]')!.style.marginLeft,
+      container.querySelector<HTMLElement>('[role="button"]')!.parentElement!
+        .style.marginLeft,
     ).toBe('auto')
     expect(
-      container.querySelector<HTMLElement>('[role="button"]')!.style
-        .marginRight,
+      container.querySelector<HTMLElement>('[role="button"]')!.parentElement!
+        .style.marginRight,
     ).toBe('0px')
     await act(async () => {
       container.querySelector<HTMLElement>('[role="button"]')!.dispatchEvent(
@@ -470,11 +484,12 @@ it('resizes via keyboard using visible width when displayWidth is null and clamp
     })
 
     const block = container.querySelector<HTMLElement>('[role="button"]')!
+    const frame = block.parentElement!
     const handle = container.querySelector<HTMLElement>(
       '[aria-label="Resize image from bottom right"]',
     )!
 
-    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({
+    vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue({
       width: 400,
       height: 240,
       top: 0,
@@ -486,7 +501,7 @@ it('resizes via keyboard using visible width when displayWidth is null and clamp
       toJSON: () => {},
     })
 
-    Object.defineProperty(block.parentElement!, 'clientWidth', {
+    Object.defineProperty(frame.parentElement!, 'clientWidth', {
       value: 450,
       configurable: true,
     })
@@ -523,6 +538,260 @@ it('resizes via keyboard using visible width when displayWidth is null and clamp
         ($getRoot().getFirstChildOrThrow() as ImageNode).getDisplayWidth(),
       )
     expect(widthAfterRight).toBe(450)
+  } finally {
+    await act(() => root.unmount())
+    container.remove()
+  }
+})
+
+it('activates Retry with Enter and Space without inserting a paragraph', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const retry = vi.fn()
+  vi.mocked(useDocumentAsset).mockReturnValue({
+    state: { state: 'unavailable', cause: { kind: 'missing' } },
+    retry,
+  })
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const editor = createEditor({
+    nodes: [ImageNode],
+    onError: (error) => {
+      throw error
+    },
+  })
+  const media: DocumentMediaSession = {
+    documentId: 'retry-test',
+    doc: new Doc(),
+    signal: new AbortController().signal,
+    canEdit: () => true,
+    isAlive: () => true,
+    flush: async () => {},
+    requestSave: () => {},
+    insert: vi.fn(),
+  }
+  const source = {
+    assetId: `sha256:${'e'.repeat(64)}` as AssetId,
+    intrinsicWidth: 200,
+    intrinsicHeight: 100,
+  }
+  try {
+    await act(async () => {
+      root.render(
+        <LexicalComposerContext.Provider
+          value={[editor, { getTheme: () => null }]}
+        >
+          <DocumentMediaContext.Provider value={media}>
+            <RichTextPlugin
+              contentEditable={<ContentEditable />}
+              ErrorBoundary={LexicalErrorBoundary}
+            />
+          </DocumentMediaContext.Provider>
+        </LexicalComposerContext.Provider>,
+      )
+      editor.update(
+        () => {
+          $getRoot().append($createImageNode(source))
+        },
+        { discrete: true },
+      )
+    })
+
+    const retryButton = Array.from(
+      container.querySelectorAll<HTMLElement>('button'),
+    ).find((button) => button.textContent === 'Retry')!
+    expect(retryButton).toBeDefined()
+
+    // The Retry button must not be nested inside the role="button" wrapper.
+    const wrapper = container.querySelector<HTMLElement>('[role="button"]')!
+    expect(wrapper.contains(retryButton)).toBe(false)
+
+    for (const key of ['Enter', ' ']) {
+      await act(async () => {
+        retryButton.focus()
+        retryButton.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true }),
+        )
+      })
+      expect(editor.getEditorState().toJSON().root.children).toHaveLength(1)
+      await act(async () => {
+        retryButton.click()
+      })
+    }
+    expect(retry).toHaveBeenCalledTimes(2)
+    expect(editor.getEditorState().toJSON().root.children).toHaveLength(1)
+  } finally {
+    await act(() => root.unmount())
+    container.remove()
+  }
+})
+
+it('resizes with arrow keys and ignores Enter and Space on resize handles without inserting a paragraph', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.mocked(useRenderableImage).mockReturnValue({
+    url: 'blob:mock-image-url',
+    failure: undefined,
+  })
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const editor = createEditor({
+    nodes: [ImageNode],
+    onError: (error) => {
+      throw error
+    },
+  })
+  const media: DocumentMediaSession = {
+    documentId: 'handle-test',
+    doc: new Doc(),
+    signal: new AbortController().signal,
+    canEdit: () => true,
+    isAlive: () => true,
+    flush: async () => {},
+    requestSave: () => {},
+    insert: vi.fn(),
+  }
+  const source = {
+    assetId: `sha256:${'f'.repeat(64)}` as AssetId,
+    intrinsicWidth: 400,
+    intrinsicHeight: 300,
+  }
+  try {
+    await act(async () => {
+      root.render(
+        <LexicalComposerContext.Provider
+          value={[editor, { getTheme: () => null }]}
+        >
+          <DocumentMediaContext.Provider value={media}>
+            <RichTextPlugin
+              contentEditable={<ContentEditable />}
+              ErrorBoundary={LexicalErrorBoundary}
+            />
+          </DocumentMediaContext.Provider>
+        </LexicalComposerContext.Provider>,
+      )
+      editor.update(
+        () => {
+          $getRoot().append($createImageNode(source))
+        },
+        { discrete: true },
+      )
+    })
+
+    await act(async () => {
+      container.querySelector<HTMLElement>('[role="button"]')!.click()
+    })
+
+    const wrapper = container.querySelector<HTMLElement>('[role="button"]')!
+    const handle = container.querySelector<HTMLElement>(
+      '[aria-label="Resize image from bottom right"]',
+    )!
+    expect(handle).toBeDefined()
+    // Resize handles must be siblings of the role="button" wrapper.
+    expect(wrapper.contains(handle)).toBe(false)
+
+    await act(async () => {
+      handle.focus()
+      handle.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      )
+    })
+    const widthAfterArrow = editor
+      .getEditorState()
+      .read(() =>
+        ($getRoot().getFirstChildOrThrow() as ImageNode).getDisplayWidth(),
+      )
+    expect(widthAfterArrow).not.toBeNull()
+    expect(editor.getEditorState().toJSON().root.children).toHaveLength(1)
+
+    for (const key of ['Enter', ' ']) {
+      await act(async () => {
+        handle.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true }),
+        )
+      })
+      expect(editor.getEditorState().toJSON().root.children).toHaveLength(1)
+    }
+
+    const widthAfterEnterSpace = editor
+      .getEditorState()
+      .read(() =>
+        ($getRoot().getFirstChildOrThrow() as ImageNode).getDisplayWidth(),
+      )
+    expect(widthAfterEnterSpace).toBe(widthAfterArrow)
+  } finally {
+    await act(() => root.unmount())
+    container.remove()
+  }
+})
+
+it('inserts a paragraph on Enter and selects on Space when the image wrapper itself has focus', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const editor = createEditor({
+    nodes: [ImageNode],
+    onError: (error) => {
+      throw error
+    },
+  })
+  const media: DocumentMediaSession = {
+    documentId: 'wrapper-test',
+    doc: new Doc(),
+    signal: new AbortController().signal,
+    canEdit: () => true,
+    isAlive: () => true,
+    flush: async () => {},
+    requestSave: () => {},
+    insert: vi.fn(),
+  }
+  const source = {
+    assetId: `sha256:${'0'.repeat(64)}` as AssetId,
+    intrinsicWidth: 200,
+    intrinsicHeight: 100,
+  }
+  try {
+    await act(async () => {
+      root.render(
+        <LexicalComposerContext.Provider
+          value={[editor, { getTheme: () => null }]}
+        >
+          <DocumentMediaContext.Provider value={media}>
+            <RichTextPlugin
+              contentEditable={<ContentEditable />}
+              ErrorBoundary={LexicalErrorBoundary}
+            />
+          </DocumentMediaContext.Provider>
+        </LexicalComposerContext.Provider>,
+      )
+      editor.update(
+        () => {
+          $getRoot().append($createImageNode(source))
+        },
+        { discrete: true },
+      )
+    })
+
+    const wrapper = container.querySelector<HTMLElement>('[role="button"]')!
+
+    await act(async () => {
+      wrapper.focus()
+      wrapper.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', bubbles: true }),
+      )
+    })
+    expect(wrapper.getAttribute('aria-pressed')).toBe('true')
+    expect(editor.getEditorState().toJSON().root.children).toHaveLength(1)
+
+    await act(async () => {
+      wrapper.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      )
+    })
+    const children = editor.getEditorState().toJSON().root.children
+    expect(children).toHaveLength(2)
+    expect(children[1]).toMatchObject({ type: 'paragraph' })
   } finally {
     await act(() => root.unmount())
     container.remove()
