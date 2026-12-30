@@ -1,5 +1,9 @@
 import { toast } from 'sonner'
-import { setDocumentOfflineAvailable } from '#/lib/documents/document-storage'
+import {
+  downloadDocumentRecoveryCopy,
+  setDocumentOfflineAvailable,
+} from '#/lib/documents/document-storage'
+import { deleteDocumentDialogCopy } from './delete-document-copy'
 import { openContainingFolder } from '../open-containing-folder'
 import {
   documentMenuContentClassName,
@@ -11,6 +15,7 @@ import { RenameDocumentDialog } from '../dialogs/RenameDocumentDialog'
 import { documentHash } from '#/lib/documents/document-url'
 import { driveFileUrl } from '#/lib/documents/drive/api'
 import {
+  DownloadIcon,
   ExternalLinkIcon,
   HardDriveDownloadIcon,
   FolderOpenIcon,
@@ -46,11 +51,15 @@ export function DocumentContextMenu({
   driveFileId,
   driveResourceKey,
   offlineAvailable = false,
+  readOnly = false,
+  dirty = false,
 }: {
   id: string
   offlineAvailable?: boolean
   driveFileId?: string
   driveResourceKey?: string
+  readOnly?: boolean
+  dirty?: boolean
   onRename?: (name: string) => Promise<boolean>
   children: ReactNode
   name: string
@@ -60,6 +69,13 @@ export function DocumentContextMenu({
   const [renaming, setRenaming] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [downloadingRecovery, setDownloadingRecovery] = useState(false)
+  const deleteCopy = deleteDocumentDialogCopy({
+    name,
+    driveFileId,
+    readOnly,
+    dirty,
+  })
 
   async function confirmDelete() {
     if (deleting) return
@@ -69,6 +85,24 @@ export function DocumentContextMenu({
       setConfirming(false)
     } finally {
       setDeleting(false)
+    }
+  }
+
+  async function downloadRecoveryCopy() {
+    if (downloadingRecovery) return
+    setDownloadingRecovery(true)
+    try {
+      await downloadDocumentRecoveryCopy(id)
+      toast.success('Recovery copy downloaded.')
+    } catch (cause: unknown) {
+      toast.error(
+        cause instanceof Error
+          ? cause.message
+          : 'Could not download a recovery copy.',
+        { id: 'document-recovery-copy' },
+      )
+    } finally {
+      setDownloadingRecovery(false)
     }
   }
 
@@ -164,20 +198,36 @@ export function DocumentContextMenu({
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete document?</AlertDialogTitle>
+            <AlertDialogTitle>{deleteCopy.title}</AlertDialogTitle>
             <AlertDialogDescription>
-              “{name}” will be removed from your documents. Are you sure you
-              want to delete it?
+              {deleteCopy.description}
+              {deleteCopy.unsyncedWarning && (
+                <span className="mt-2 block font-medium text-foreground">
+                  {deleteCopy.unsyncedWarning}
+                </span>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
+            {deleteCopy.unsyncedWarning && (
+              <AlertDialogAction
+                variant="outline"
+                disabled={deleting || downloadingRecovery}
+                onClick={downloadRecoveryCopy}
+              >
+                <DownloadIcon />
+                {downloadingRecovery
+                  ? 'Downloading…'
+                  : 'Download recovery copy'}
+              </AlertDialogAction>
+            )}
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={deleting}
+              disabled={deleting || downloadingRecovery}
               onClick={confirmDelete}
             >
-              {deleting ? 'Deleting…' : 'Delete document'}
+              {deleting ? 'Deleting…' : deleteCopy.actionLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
