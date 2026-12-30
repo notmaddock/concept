@@ -9,6 +9,7 @@ import type { DocumentInfo } from './storage'
 import { importConcept } from './concept-file'
 import { localDocumentStorage } from './storage'
 import { initializeDocument } from './initial-document'
+import { getFileMetadata } from './drive/api'
 
 export interface SelectedDocument {
   file: NormalizedSnapshot
@@ -69,6 +70,36 @@ const estimatedPackageSize = (snapshot: NormalizedSnapshot): number => {
   return total
 }
 
+const emptySnapshotUpdate = encodeStateAsUpdate(new Doc())
+
+// Drive entries live in the local library only as metadata. Previewing them
+// from metadata alone keeps an uncached file from gaining a seeded IndexedDB
+// root, which startup would later read as unsynced Drive work. Confirming
+// opens the existing id through the Drive-aware session, which downloads the
+// real content.
+async function previewDriveEntry(
+  document: DocumentInfo,
+): Promise<SelectedDocument> {
+  const metadata = await getFileMetadata(
+    document.drive!.fileId,
+    undefined,
+    document.drive!.resourceKey,
+  ).catch(() => undefined)
+  const name = metadata?.file.name.replace(/\.concept$/i, '') ?? document.name
+  return {
+    file: {
+      name,
+      update: emptySnapshotUpdate,
+      assets: [],
+      requiredFeatures: [],
+    },
+    filename: metadata?.file.name ?? `${document.name}.concept`,
+    size: metadata?.file.size ? Number(metadata.file.size) : 0,
+    origin: 'Google Drive',
+    existingId: document.id,
+  }
+}
+
 export const documentSources: Array<DocumentSource> = [
   {
     ...storageLocations.device,
@@ -79,6 +110,7 @@ export const documentSources: Array<DocumentSource> = [
     kind: 'library',
     list: () => localDocumentStorage.list(),
     async read(document) {
+      if (document.drive) return previewDriveEntry(document)
       const doc = new Doc()
       const session = localDocumentStorage.open(document.id, doc)
       try {
