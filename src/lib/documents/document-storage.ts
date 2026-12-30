@@ -1,5 +1,7 @@
+import { tryWithDriveCopyLock, withDriveCopyLock } from './lifecycle-lock'
 import { openPublicationTransport } from './publication'
 import { Doc } from 'yjs'
+import { downloadConcept } from './concept-file'
 import { localDocumentStorage } from './storage'
 import type { DocumentStorage, DocumentPersistence } from './storage'
 import {
@@ -16,6 +18,7 @@ import {
   trashConceptFile,
 } from './drive/api'
 import { createRealtimeProvider } from './realtime/factory'
+import { normalizeDocumentName } from './limits'
 
 export async function refreshDriveDocuments() {
   const files = await listConceptFiles()
@@ -34,21 +37,25 @@ export async function refreshDriveDocuments() {
           readOnly: isReadOnly,
         },
       }
-      await localDocumentStorage.patch(
-        id,
-        (current) => ({
-          ...current,
-          readOnly: isReadOnly,
-          drive: current.drive
-            ? { ...current.drive, readOnly: isReadOnly }
-            : undefined,
-          name: current.drive?.dirty ? current.name : initial.name,
-          updatedAt: current.drive?.dirty
-            ? current.updatedAt
-            : initial.updatedAt,
-        }),
-        initial,
-      )
+      await tryWithDriveCopyLock(id, async () => {
+        await localDocumentStorage.patch(
+          id,
+          (current) => ({
+            ...current,
+            importing:
+              current.drive?.fileId === file.id ? undefined : current.importing,
+            readOnly: isReadOnly,
+            drive: current.drive
+              ? { ...current.drive, readOnly: isReadOnly }
+              : undefined,
+            name: current.drive?.dirty ? current.name : initial.name,
+            updatedAt: current.drive?.dirty
+              ? current.updatedAt
+              : initial.updatedAt,
+          }),
+          initial,
+        )
+      })
     }),
   )
   return new Set(files.map((file) => `G${file.id}`))
@@ -56,7 +63,9 @@ export async function refreshDriveDocuments() {
 
 async function ensureDocument(id: string, resourceKey?: string) {
   const existing = await localDocumentStorage.get(id)
-  if (existing) {
+  const staged =
+    existing?.importing && existing.drive && id === `G${existing.drive.fileId}`
+  if (existing && !staged) {
     if (resourceKey && existing.drive?.resourceKey !== resourceKey)
       return localDocumentStorage.patch(id, (current) => ({
         ...current,
@@ -65,7 +74,11 @@ async function ensureDocument(id: string, resourceKey?: string) {
     return existing
   }
   if (!id.startsWith('G')) return existing
-  const { file } = await getFileMetadata(id.slice(1), undefined, resourceKey)
+  const { file } = await getFileMetadata(
+    id.slice(1),
+    undefined,
+    resourceKey ?? existing?.drive?.resourceKey,
+  )
   const isReadOnly = isDriveFileReadOnly(file)
   const info = {
     id,
@@ -79,37 +92,56 @@ async function ensureDocument(id: string, resourceKey?: string) {
       resourceKey,
     },
   }
-  return localDocumentStorage.patch(id, (current) => current, info)
+  return withDriveCopyLock(id, () =>
+    localDocumentStorage.patch(
+      id,
+      (current) => {
+        if (current.drive?.fileId !== file.id) return current
+        return {
+          ...current,
+          importing: undefined,
+          drive: resourceKey
+            ? { ...current.drive, resourceKey }
+            : current.drive,
+        }
+      },
+      info,
+    ),
+  )
 }
 
 export const documentStorage: DocumentStorage = {
   ...localDocumentStorage,
   get: ensureDocument,
   async rename(id, name) {
+    const normalized = normalizeDocumentName(name)
+    if (normalized === undefined) throw new Error('Invalid document name')
     const info = await ensureDocument(id)
     const active = documentSessions.get(id)
     if (info?.readOnly || info?.drive?.readOnly || active?.isReadOnly) {
       throw new Error('This document is view-only and cannot be renamed.')
     }
     if (active) {
-      active.doc
-        .getMap<string>('metadata')
-        .set('name', name.trim() || 'Untitled document')
-      return localDocumentStorage.rename(id, documentName(active.doc, name))
+      active.doc.getMap<string>('metadata').set('name', normalized)
+      return localDocumentStorage.rename(
+        id,
+        documentName(active.doc, normalized),
+      )
     }
-    if (!info?.drive) return localDocumentStorage.rename(id, name)
+    if (!info?.drive) return localDocumentStorage.rename(id, normalized)
     const doc = new Doc()
     const session = documentStorage.open(id, doc)
     try {
       await session.whenSynced
       if (documentSessions.get(id)?.isReadOnly)
         throw new Error('This document is view-only and cannot be renamed.')
-      doc
-        .getMap<string>('metadata')
-        .set('name', name.trim() || 'Untitled document')
+      doc.getMap<string>('metadata').set('name', normalized)
       await session.flush?.()
       await documentSessions.get(id)?.sync()
-      return await localDocumentStorage.rename(id, documentName(doc, name))
+      return await localDocumentStorage.rename(
+        id,
+        documentName(doc, normalized),
+      )
     } finally {
       await session.destroy()
       doc.destroy()
@@ -198,6 +230,26 @@ function openDocumentSession(id: string, doc: Doc, background = false) {
       })()
       return closing
     },
+  }
+}
+
+export async function downloadDocumentRecoveryCopy(id: string) {
+  const info = await localDocumentStorage.get(id)
+  if (!info) throw new Error('Document not found')
+  const active = documentSessions.get(id)
+  if (active) {
+    await active.recoverAssets()
+    await downloadConcept(documentName(active.doc, info.name), active.doc)
+    return
+  }
+  const doc = new Doc()
+  const session = localDocumentStorage.open(id, doc)
+  try {
+    await session.whenSynced
+    await downloadConcept(info.name, doc)
+  } finally {
+    await session.destroy()
+    doc.destroy()
   }
 }
 

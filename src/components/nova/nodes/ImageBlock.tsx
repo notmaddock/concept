@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   AlignCenterIcon,
   AlignLeftIcon,
@@ -42,6 +43,16 @@ import { updateDocumentEdit } from '../document-edit'
 import { REPLACE_IMAGE_COMMAND } from '../images/commands'
 import { $isImageNode } from './ImageNode'
 import type { ImageNode } from './ImageNode'
+
+function stopsEditorKeyboard(event: ReactKeyboardEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false
+  return (
+    event.key === 'Enter' ||
+    event.key === ' ' ||
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight'
+  )
+}
 
 const resizeCorners = [
   {
@@ -127,82 +138,97 @@ export function ImageBlock({
   return (
     <div className="my-3 max-w-full" contentEditable={false}>
       <ContextMenu>
-        <ContextMenuTrigger
-          render={<div />}
+        <div
           ref={blockRef}
-          role="button"
-          tabIndex={0}
-          aria-label={altText ? `Image: ${altText}` : 'Image'}
-          aria-pressed={selected}
-          className={`relative max-w-full outline-offset-[-0.5px] ${selected ? 'outline-1 outline-primary' : ''}`}
+          className="relative max-w-full"
           style={{
             width: preview ?? displayWidth ?? source.intrinsicWidth,
             maxWidth: '100%',
             marginLeft: alignment === 'left' ? 0 : 'auto',
             marginRight: alignment === 'right' ? 0 : 'auto',
-            aspectRatio: `${source.intrinsicWidth} / ${source.intrinsicHeight}`,
+            ...(available
+              ? {
+                  aspectRatio: `${source.intrinsicWidth} / ${source.intrinsicHeight}`,
+                }
+              : {}),
           }}
-          onClick={(event) => {
-            event.preventDefault()
-            clearSelection()
-            setSelected(true)
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && canEdit) {
-              event.preventDefault()
-              event.stopPropagation()
-              mutate((node) => {
-                const paragraph = $createParagraphNode()
-                node.insertAfter(paragraph)
-                paragraph.selectStart()
-              })
-              editor.focus()
-              return
-            }
-            if (event.key === ' ') {
+        >
+          <ContextMenuTrigger
+            render={<div />}
+            role="button"
+            tabIndex={0}
+            aria-label={altText ? `Image: ${altText}` : 'Image'}
+            aria-pressed={selected}
+            className={`block w-full outline-offset-[-0.5px] ${available ? 'h-full' : ''} ${selected ? 'outline-1 outline-primary' : ''}`}
+            onClick={(event) => {
               event.preventDefault()
               clearSelection()
               setSelected(true)
-            }
-          }}
-        >
-          {available ? (
-            <img
-              src={url}
-              alt={altText}
-              draggable={false}
-              className="block h-full w-full object-contain"
-              onError={() => setFailed(true)}
-              onLoad={(event) => {
-                const image = event.currentTarget
-                if (
-                  image.naturalWidth !== source.intrinsicWidth ||
-                  image.naturalHeight !== source.intrinsicHeight
-                )
-                  setFailed(true)
-              }}
-            />
-          ) : (
-            <div
-              className="flex h-full min-h-16 w-full items-center justify-center gap-2 rounded bg-muted p-3 text-sm text-muted-foreground"
-              role="status"
-            >
-              <span>
-                {status}
-                {altText ? `: ${altText}` : ''}
-              </span>
-              {resolution.state === 'unavailable' && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    void retry()
-                  }}
-                >
-                  Retry
-                </Button>
-              )}
+            }}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'Enter' && canEdit) {
+                event.preventDefault()
+                event.stopPropagation()
+                mutate((node) => {
+                  const paragraph = $createParagraphNode()
+                  node.insertAfter(paragraph)
+                  paragraph.selectStart()
+                })
+                editor.focus()
+                return
+              }
+              if (event.key === ' ') {
+                event.preventDefault()
+                event.stopPropagation()
+                clearSelection()
+                setSelected(true)
+              }
+            }}
+          >
+            {available ? (
+              <img
+                src={url}
+                alt={altText}
+                draggable={false}
+                className="block h-full w-full object-contain"
+                onError={() => setFailed(true)}
+                onLoad={(event) => {
+                  const image = event.currentTarget
+                  if (
+                    image.naturalWidth !== source.intrinsicWidth ||
+                    image.naturalHeight !== source.intrinsicHeight
+                  )
+                    setFailed(true)
+                }}
+              />
+            ) : (
+              <div
+                className="flex min-h-16 w-full items-center justify-center rounded bg-muted p-3 text-sm text-muted-foreground"
+                role="status"
+              >
+                <span>
+                  {status}
+                  {altText ? `: ${altText}` : ''}
+                </span>
+              </div>
+            )}
+          </ContextMenuTrigger>
+          {!available && resolution.state === 'unavailable' && (
+            <div className="mt-2 flex justify-center">
+              <Button
+                variant="ghost"
+                size="sm"
+                onKeyDown={(event) => {
+                  if (stopsEditorKeyboard(event)) event.stopPropagation()
+                }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void retry()
+                }}
+              >
+                Retry
+              </Button>
             </div>
           )}
           {selected &&
@@ -267,9 +293,9 @@ export function ImageBlock({
                   window.addEventListener('keydown', key)
                 }}
                 onKeyDown={(event) => {
+                  if (stopsEditorKeyboard(event)) event.stopPropagation()
                   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
                     event.preventDefault()
-                    event.stopPropagation()
                     const rectWidth =
                       blockRef.current?.getBoundingClientRect().width
                     const visibleWidth =
@@ -300,7 +326,7 @@ export function ImageBlock({
                 }}
               />
             ))}
-        </ContextMenuTrigger>
+        </div>
         <ContextMenuContent>
           <ContextMenuItem onClick={() => setOptionsOpen(true)}>
             <ImageIcon aria-hidden="true" />
