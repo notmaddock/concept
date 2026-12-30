@@ -9,7 +9,8 @@ import { documentSessions, getSaveStatus } from './sync'
 import { initializeDocument } from './initial-document'
 import { serializeConcept } from './serialization'
 import { storageLocations } from './storage-locations'
-import type { DocumentPersistence } from './storage'
+import type { DocumentInfo, DocumentPersistence } from './storage'
+import { GoogleDriveAuthError, isGoogleDriveConnected } from './drive/auth'
 import {
   getFileMetadata,
   readConceptFile,
@@ -17,18 +18,17 @@ import {
 } from './drive/api'
 
 vi.mock('./drive/auth', () => {
-  class GoogleDriveAuthError extends Error {
+  class AuthRequired extends Error {
     constructor(message = 'Reconnect Google Drive') {
       super(message)
       this.name = 'GoogleDriveAuthError'
     }
   }
   return {
-    GoogleDriveAuthError,
-    isGoogleDriveAuthError: (error: unknown) =>
-      error instanceof GoogleDriveAuthError,
+    GoogleDriveAuthError: AuthRequired,
+    isGoogleDriveAuthError: (error: unknown) => error instanceof AuthRequired,
     subscribeGoogleDriveAuth: () => () => {},
-    isGoogleDriveConnected: () => true,
+    isGoogleDriveConnected: vi.fn(() => true),
   }
 })
 
@@ -65,6 +65,7 @@ let sessions: Array<DocumentPersistence>
 beforeEach(() => {
   vi.clearAllMocks()
   vi.stubGlobal('indexedDB', new IDBFactory())
+  vi.mocked(isGoogleDriveConnected).mockReturnValue(true)
   docs = []
   sessions = []
   fileId = crypto.randomUUID()
@@ -102,6 +103,7 @@ afterEach(async () => {
   for (const session of sessions.reverse()) await session.destroy()
   for (const doc of docs) doc.destroy()
   expect(documentSessions.has(id)).toBe(false)
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -113,13 +115,26 @@ function librarySource() {
   return source
 }
 
-async function uncachedDriveRecord(name = 'Drive document') {
-  await localDocumentStorage.put({
+async function driveRecord(
+  overrides: Partial<DocumentInfo> & {
+    drive: NonNullable<DocumentInfo['drive']>
+  },
+) {
+  const record: DocumentInfo = {
     id,
-    name,
+    name: 'Drive document',
     updatedAt: 1,
-    drive: { fileId, offlineAvailable: false },
-  })
+    ...overrides,
+  }
+  await localDocumentStorage.put(record)
+  return record
+}
+
+async function preview(idToPreview = id) {
+  const source = librarySource()
+  const listed = await source.list()
+  const record = listed.find((item) => item.id === idToPreview)!
+  return { source, selected: await source.read(record) }
 }
 
 async function databaseNames() {
@@ -128,17 +143,14 @@ async function databaseNames() {
 }
 
 it('previews an uncached Drive file from metadata only and leaves no local state when cancelled', async () => {
-  await uncachedDriveRecord()
-  const source = librarySource()
+  await driveRecord({ drive: { fileId, offlineAvailable: false } })
   const open = vi.spyOn(localDocumentStorage, 'open')
-  const listed = await source.list()
-  expect(listed.map((item) => item.id)).toContain(id)
-
-  const selected = await source.read(listed.find((item) => item.id === id)!)
+  const { selected } = await preview()
   expect(open).not.toHaveBeenCalled()
   expect(readConceptFile).not.toHaveBeenCalled()
   expect(selected.existingId).toBe(id)
   expect(selected.origin).toBe('Google Drive')
+  expect(selected.file.name).toBe('Drive document')
   expect(selected.filename).toBe('Drive document.concept')
   expect(selected.size).toBe(2048)
 
@@ -161,23 +173,81 @@ it('previews an uncached Drive file from metadata only and leaves no local state
   expect(updateConceptFile).not.toHaveBeenCalled()
 })
 
-it('falls back to the stored record when Drive metadata is unavailable during preview', async () => {
-  await uncachedDriveRecord('Offline Drive document')
-  vi.mocked(getFileMetadata).mockRejectedValueOnce(
-    new Error('Reconnect Google Drive'),
-  )
-  const source = librarySource()
-  const open = vi.spyOn(localDocumentStorage, 'open')
-  const listed = await source.list()
+it('leaves no blank offline fallback when the Drive download fails after a cancelled preview', async () => {
+  await driveRecord({ drive: { fileId, offlineAvailable: false } })
+  await preview()
+  expect(await databaseNames()).not.toContain(`concept-document:${id}`)
 
-  const selected = await source.read(listed.find((item) => item.id === id)!)
+  vi.mocked(readConceptFile).mockRejectedValue(
+    new GoogleDriveAuthError('Reconnect'),
+  )
+  const doc = new Doc()
+  docs.push(doc)
+  const session = documentStorage.open(id, doc)
+  sessions.push(session)
+  await expect(session.whenSynced).rejects.toThrow('Reconnect')
+  expect(doc.share.has('root')).toBe(false)
+  expect(encodeStateAsUpdate(doc).byteLength).toBe(2)
+  expect((await localDocumentStorage.get(id))?.drive?.dirty).not.toBe(true)
+})
+
+it('falls back to the stored record without contacting Drive while disconnected', async () => {
+  const record = await driveRecord({
+    name: 'Pending rename',
+    drive: {
+      fileId,
+      offlineAvailable: false,
+      dirty: true,
+      remoteFilename: 'Remote Name.concept',
+    },
+  })
+  vi.mocked(isGoogleDriveConnected).mockReturnValue(false)
+  const open = vi.spyOn(localDocumentStorage, 'open')
+  const { selected } = await preview()
+  expect(getFileMetadata).not.toHaveBeenCalled()
   expect(open).not.toHaveBeenCalled()
   expect(selected.existingId).toBe(id)
-  expect(selected.file.name).toBe('Offline Drive document')
-  expect(selected.filename).toBe('Offline Drive document.concept')
-  expect(selected.size).toBe(0)
+  expect(selected.file.name).toBe('Pending rename')
+  expect(selected.filename).toBe('Remote Name.concept')
+  expect(selected.size).toBeUndefined()
   expect(await databaseNames()).not.toContain(`concept-document:${id}`)
-  expect((await localDocumentStorage.get(id))?.drive?.dirty).not.toBe(true)
+  expect(await localDocumentStorage.get(id)).toEqual(record)
+})
+
+it('keeps a pending local rename when Drive metadata is available', async () => {
+  await driveRecord({
+    name: 'Pending rename',
+    drive: { fileId, offlineAvailable: false, dirty: true },
+  })
+  const { selected } = await preview()
+  expect(getFileMetadata).toHaveBeenCalledOnce()
+  expect(selected.file.name).toBe('Pending rename')
+  expect(selected.filename).toBe('Drive document.concept')
+  expect(selected.size).toBe(2048)
+})
+
+it('threads the preview AbortSignal into the Drive metadata request', async () => {
+  await driveRecord({ drive: { fileId, offlineAvailable: false } })
+  vi.mocked(getFileMetadata).mockImplementation(
+    (_fileId, signal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), {
+          once: true,
+        })
+      }),
+  )
+  const source = librarySource()
+  const listed = await source.list()
+  const record = listed.find((item) => item.id === id)!
+  const controller = new AbortController()
+  const pending = source.read(record, controller.signal)
+  controller.abort()
+  await expect(pending).rejects.toThrow()
+  expect(getFileMetadata).toHaveBeenCalledWith(
+    fileId,
+    controller.signal,
+    undefined,
+  )
 })
 
 it('still previews a local library document from its stored content', async () => {
@@ -194,15 +264,29 @@ it('still previews a local library document from its stored content', async () =
     await persistence.destroy()
   }
 
-  const source = librarySource()
-  const listed = await source.list()
-  const selected = await source.read(
-    listed.find((item) => item.id === info.id)!,
-  )
+  const { selected } = await preview(info.id)
   expect(selected.existingId).toBe(info.id)
   expect(selected.origin).toBe(storageLocations.local.label)
-  const preview = new Doc()
-  docs.push(preview)
-  applyUpdate(preview, selected.file.update)
-  expect(preview.get('root', XmlText).toString()).toBe('Local content')
+  const previewDoc = new Doc()
+  docs.push(previewDoc)
+  applyUpdate(previewDoc, selected.file.update)
+  expect(previewDoc.get('root', XmlText).toString()).toBe('Local content')
+})
+
+it('does not persist a blank paragraph when previewing a never-opened local document', async () => {
+  const info = await localDocumentStorage.create()
+  const { selected } = await preview(info.id)
+  expect(selected.existingId).toBe(info.id)
+  expect(selected.file.update.byteLength).toBeGreaterThan(2)
+
+  const stored = new Doc()
+  docs.push(stored)
+  const persistence = localDocumentStorage.open(info.id, stored)
+  try {
+    await persistence.whenSynced
+    expect(stored.share.has('root')).toBe(false)
+    expect(encodeStateAsUpdate(stored).byteLength).toBe(2)
+  } finally {
+    await persistence.destroy()
+  }
 })
