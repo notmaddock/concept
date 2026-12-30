@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setupTestRoot } from '#/test/react-test'
+import { toast } from 'sonner'
 import type { ReactNode } from 'react'
 import { DocumentContextMenu } from './DocumentContextMenu'
 import {
@@ -10,6 +11,9 @@ import {
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
+}))
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
 }))
 vi.mock('#/lib/documents/document-storage', () => ({
   setDocumentOfflineAvailable: vi.fn(async () => {}),
@@ -231,6 +235,91 @@ describe('delete confirmation', () => {
     expect(dialogDescription()).toContain('unpublished changes')
     expect(dialogButton('Download recovery copy')).toBeDefined()
   })
+
+  it('warns about unpublished changes on a view-only Drive document', async () => {
+    const onDelete = vi.fn(async () => {})
+    await renderMenu({
+      id: 'Gviewdirty',
+      name: 'Shared draft',
+      driveFileId: 'view-file',
+      readOnly: true,
+      dirty: true,
+      onDelete,
+    })
+    expect(dialogTitle()).toBe('Remove “Shared draft” from your library?')
+    expect(dialogDescription()).toContain('stays in Google Drive')
+    expect(dialogDescription()).toContain('unpublished changes')
+    await act(async () => dialogButton('Download recovery copy')!.click())
+    expect(downloadDocumentRecoveryCopy).toHaveBeenCalledWith('Gviewdirty')
+    expect(onDelete).not.toHaveBeenCalled()
+    await act(async () => dialogButton('Remove from library')!.click())
+    expect(onDelete).toHaveBeenCalledTimes(1)
+    expect(dialog()).toBeNull()
+  })
+
+  it('reports a failed recovery copy once and keeps the dialog usable', async () => {
+    vi.mocked(downloadDocumentRecoveryCopy).mockRejectedValueOnce(
+      new Error('Disk full'),
+    )
+    const onDelete = vi.fn(async () => {})
+    await renderMenu({
+      id: 'Gdirty',
+      driveFileId: 'file',
+      dirty: true,
+      onDelete,
+    })
+    await act(async () => dialogButton('Download recovery copy')!.click())
+    expect(downloadDocumentRecoveryCopy).toHaveBeenCalledWith('Gdirty')
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('Disk full', {
+      id: 'document-recovery-copy',
+    })
+    expect(dialog()).not.toBeNull()
+    expect(dialogButton('Download recovery copy')!.disabled).toBe(false)
+    expect(dialogButton('Move to trash')!.disabled).toBe(false)
+    expect(onDelete).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {
+      label: 'local',
+      props: {},
+      action: 'Delete permanently',
+      pending: 'Deleting…',
+    },
+    {
+      label: 'writable Drive',
+      props: { driveFileId: 'file' },
+      action: 'Move to trash',
+      pending: 'Moving to trash…',
+    },
+    {
+      label: 'view-only Drive',
+      props: { driveFileId: 'file', readOnly: true },
+      action: 'Remove from library',
+      pending: 'Removing…',
+    },
+  ])(
+    'shows "$pending" while the $label delete is in flight and blocks Escape',
+    async ({ props, action, pending }) => {
+      let finish!: () => void
+      const onDelete = vi.fn(
+        () => new Promise<void>((resolve) => (finish = resolve)),
+      )
+      await renderMenu({ ...props, onDelete })
+      await act(async () => dialogButton(action)!.click())
+      expect(dialogButton(pending)).toBeDefined()
+      await act(async () =>
+        document.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+        ),
+      )
+      expect(dialog()).not.toBeNull()
+      expect(onDelete).toHaveBeenCalledTimes(1)
+      await act(async () => finish())
+      expect(dialog()).toBeNull()
+    },
+  )
 
   it.each([
     { label: 'local', props: {} },

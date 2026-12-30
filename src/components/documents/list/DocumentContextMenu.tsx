@@ -78,7 +78,7 @@ export function DocumentContextMenu({
   })
 
   async function confirmDelete() {
-    if (deleting) return
+    if (deleting || downloadingRecovery) return
     setDeleting(true)
     try {
       await onDelete()
@@ -89,7 +89,7 @@ export function DocumentContextMenu({
   }
 
   async function downloadRecoveryCopy() {
-    if (downloadingRecovery) return
+    if (deleting || downloadingRecovery) return
     setDownloadingRecovery(true)
     try {
       await downloadDocumentRecoveryCopy(id)
@@ -195,8 +195,14 @@ export function DocumentContextMenu({
           onClose={() => setRenaming(false)}
         />
       )}
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
+      <AlertDialog
+        open={confirming}
+        onOpenChange={(open) => {
+          if (!open && (deleting || downloadingRecovery)) return
+          setConfirming(open)
+        }}
+      >
+        <AlertDialogContent className="sm:max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle>{deleteCopy.title}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -208,7 +214,7 @@ export function DocumentContextMenu({
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="flex-wrap">
             {deleteCopy.unsyncedWarning && (
               <AlertDialogAction
                 variant="outline"
@@ -221,13 +227,17 @@ export function DocumentContextMenu({
                   : 'Download recovery copy'}
               </AlertDialogAction>
             )}
-            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting || downloadingRecovery}>
+              Cancel
+            </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={deleting || downloadingRecovery}
               onClick={confirmDelete}
             >
-              {deleting ? 'Deleting…' : deleteCopy.actionLabel}
+              {deleting
+                ? deleteCopy.pendingActionLabel
+                : deleteCopy.actionLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
