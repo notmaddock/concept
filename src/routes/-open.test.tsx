@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   connect: 0,
   getError: undefined as Error | undefined,
   picker: vi.fn(),
+  storageGet: vi.fn(),
 }))
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
@@ -42,11 +43,7 @@ vi.mock('#/lib/documents/drive/auth', () => ({
 
 vi.mock('#/lib/documents/document-storage', () => ({
   documentStorage: {
-    get: vi.fn(async (id: string, resourceKey?: string) => {
-      state.get.push([id, resourceKey])
-      if (state.getError) throw state.getError
-      return { id, name: 'Doc', updatedAt: 0 }
-    }),
+    get: state.storageGet,
   },
 }))
 
@@ -65,6 +62,14 @@ beforeEach(() => {
   state.connect = 0
   state.getError = undefined
   state.picker.mockReset()
+  state.storageGet.mockReset()
+  state.storageGet.mockImplementation(
+    async (id: string, resourceKey?: string) => {
+      state.get.push([id, resourceKey])
+      if (state.getError) throw state.getError
+      return { id, name: 'Doc', updatedAt: 0 }
+    },
+  )
   vi.clearAllMocks()
 })
 
@@ -72,13 +77,18 @@ function openState(value: object) {
   return `?state=${encodeURIComponent(JSON.stringify(value))}`
 }
 
-async function click(label: string) {
+function findButton(label: string) {
   const button = Array.from(harness.container.querySelectorAll('button')).find(
     (item) => item.textContent.trim() === label,
   )
-  expect(button).toBeDefined()
+  if (!button) throw new Error(`Button "${label}" not found`)
+  return button
+}
+
+async function click(label: string) {
+  const button = findButton(label)
   await act(async () => {
-    button?.click()
+    button.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
@@ -199,4 +209,119 @@ it('shows picker progress on the button while keeping the recovery screen visibl
     expect(harness.container.textContent).toContain('Choose in Google Drive')
     expect(harness.container.textContent).toContain('Try again')
   })
+})
+
+it('shows the loading screen while opening a valid picker selection', async () => {
+  state.getError = new DriveError(403, 'No access')
+  state.searchStr = openState({ action: 'open', ids: ['file-1'] })
+  state.picker.mockResolvedValue({
+    id: 'file-1',
+    name: 'Doc',
+    mimeType: 'application/vnd.concept+zip',
+  })
+
+  await harness.render(<OpenRoute />)
+  await waitForAct(() =>
+    expect(harness.container.textContent).toContain(
+      'didn’t grant access to this document',
+    ),
+  )
+
+  state.getError = undefined
+  let resolveGet: (value: unknown) => void = () => {}
+  state.storageGet.mockImplementation(
+    (id: string, resourceKey?: string) =>
+      new Promise((resolve) => {
+        state.get.push([id, resourceKey])
+        resolveGet = resolve
+      }),
+  )
+
+  await click('Choose in Google Drive')
+
+  await waitForAct(() => {
+    expect(harness.container.textContent).toContain(
+      'Opening from Google Drive…',
+    )
+    expect(harness.container.textContent).not.toContain(
+      'didn’t grant access to this document',
+    )
+  })
+
+  await act(async () => {
+    resolveGet({ id: 'Gfile-1', name: 'Doc', updatedAt: 0 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+
+  await waitForAct(() => {
+    expect(state.navigate).toEqual([
+      { to: '/', hash: 'Gfile-1', replace: true },
+    ])
+  })
+})
+
+it('disables Try again while the picker is open and re-enables it on cancel', async () => {
+  state.getError = new DriveError(403, 'No access')
+  state.searchStr = openState({ action: 'open', ids: ['file-1'] })
+
+  let resolvePicker: (value: null) => void = () => {}
+  state.picker.mockImplementation(
+    () =>
+      new Promise<null>((resolve) => {
+        resolvePicker = resolve
+      }),
+  )
+
+  await harness.render(<OpenRoute />)
+  await waitForAct(() =>
+    expect(harness.container.textContent).toContain(
+      'didn’t grant access to this document',
+    ),
+  )
+
+  await click('Choose in Google Drive')
+
+  await waitForAct(() => {
+    expect(findButton('Try again').disabled).toBe(true)
+    expect(harness.container.textContent).toContain('Opening picker…')
+  })
+
+  await act(async () => {
+    resolvePicker(null)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+
+  await waitForAct(() => {
+    expect(findButton('Try again').disabled).toBe(false)
+  })
+
+  state.getError = undefined
+  await click('Try again')
+  await waitForAct(() => {
+    expect(state.navigate).toEqual([
+      { to: '/', hash: 'Gfile-1', replace: true },
+    ])
+  })
+})
+
+it('updates the error and re-enables buttons when the picker rejects', async () => {
+  state.getError = new DriveError(403, 'No access')
+  state.searchStr = openState({ action: 'open', ids: ['file-1'] })
+  state.picker.mockRejectedValue(new Error('Picker failed to open.'))
+
+  await harness.render(<OpenRoute />)
+  await waitForAct(() =>
+    expect(harness.container.textContent).toContain(
+      'didn’t grant access to this document',
+    ),
+  )
+
+  await click('Choose in Google Drive')
+
+  await waitForAct(() => {
+    expect(harness.container.textContent).toContain('Picker failed to open.')
+  })
+
+  expect(findButton('Try again').disabled).toBe(false)
+  expect(findButton('Choose in Google Drive').disabled).toBe(false)
 })
