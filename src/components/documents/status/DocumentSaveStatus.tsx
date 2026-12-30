@@ -52,6 +52,7 @@ export function DocumentSaveStatus({
   onSaveToDrive,
   onOfflineChange,
   onOpenContainingFolder,
+  onOpenChange,
 }: {
   status: SaveStatus
   provider?: 'google-drive'
@@ -60,6 +61,7 @@ export function DocumentSaveStatus({
   onSaveToDrive?: () => void
   onOfflineChange?: (value: boolean) => void
   onOpenContainingFolder?: () => void
+  onOpenChange?: (open: boolean) => void
 }) {
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
@@ -104,7 +106,13 @@ export function DocumentSaveStatus({
   ]
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        onOpenChange?.(next)
+      }}
+    >
       <PopoverTrigger
         render={
           <Button
