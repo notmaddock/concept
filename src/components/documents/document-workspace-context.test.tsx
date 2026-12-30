@@ -12,6 +12,7 @@ import type { DocumentWorkspaceState } from './document-workspace-context'
 
 const mocks = vi.hoisted(() => ({
   connected: true,
+  configured: true,
   listeners: new Set<() => void>(),
   refresh: vi.fn<() => Promise<Set<string>>>(),
   prepareAuth: vi.fn(async () => {}),
@@ -45,6 +46,7 @@ vi.mock('#/lib/documents/drive/auth', () => ({
   prepareGoogleDriveAuth: () => mocks.prepareAuth(),
   disconnectGoogleDrive: () => mocks.disconnect(),
   isGoogleDriveConnected: () => mocks.connected,
+  isGoogleDriveConfigured: () => mocks.configured,
   subscribeGoogleDriveAuth: (listener: () => void) => {
     mocks.listeners.add(listener)
     return () => {
@@ -78,6 +80,7 @@ let workspace: DocumentWorkspaceState
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   mocks.connected = true
+  mocks.configured = true
   mocks.documents = []
   mocks.document = undefined
   mocks.refresh.mockReset()
