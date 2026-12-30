@@ -465,6 +465,30 @@ it('rejects a recovery copy for a missing document without downloading', async (
   expect(downloadConcept).not.toHaveBeenCalled()
 })
 
+it('downloads a recovery copy from the active editor session with unflushed edits', async () => {
+  await cache()
+  const { doc, session } = open()
+  await session.whenSynced
+  doc.getMap('settings').set('live-edit', 'unflushed')
+  const active = documentSessions.get(info.id)
+  expect(active).toBeDefined()
+  const recover = vi.spyOn(active!, 'recoverAssets')
+  let capturedDoc: unknown
+  let capturedEdit: unknown
+  vi.mocked(downloadConcept).mockImplementationOnce(async (_name, target) => {
+    capturedDoc = target
+    capturedEdit = target.getMap('settings').get('live-edit')
+  })
+  await downloadDocumentRecoveryCopy(info.id)
+  expect(recover).toHaveBeenCalledTimes(1)
+  expect(capturedDoc).toBe(doc)
+  expect(capturedEdit).toBe('unflushed')
+  expect(vi.mocked(downloadConcept).mock.calls[0]?.[0]).toBe(info.name)
+  expect(await localDocumentStorage.get(info.id)).toMatchObject({
+    id: info.id,
+  })
+})
+
 it('does not mark read-only documents dirty when clearing content for offline eviction', async () => {
   await localDocumentStorage.put({
     ...info,
