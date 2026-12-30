@@ -29,7 +29,9 @@ export interface DocumentPersistence {
 }
 
 export type DocumentChange =
-  { type: 'upsert'; document: DocumentInfo } | { type: 'delete'; id: string }
+  | { type: 'upsert'; document: DocumentInfo }
+  | { type: 'delete'; id: string }
+  | { type: 'batch'; changes: Array<DocumentChange> }
 
 export interface DocumentStorage {
   subscribe: (listener: (change: DocumentChange) => void) => () => void

@@ -9,6 +9,14 @@ export function isDocumentChange(value: unknown): value is DocumentChange {
   if (candidate.type === 'delete') {
     return typeof candidate.id === 'string'
   }
+  if (candidate.type === 'batch') {
+    return (
+      Array.isArray(candidate.changes) &&
+      candidate.changes.every(
+        (change) => isDocumentChange(change) && change.type !== 'batch',
+      )
+    )
+  }
   if (candidate.type === 'upsert') {
     if (
       !candidate.document ||

@@ -154,6 +154,56 @@ it('uses change payloads without rereading the library', async () => {
   expect(actions.documents).toEqual([{ ...first, name: 'Updated' }])
 })
 
+it('applies a batched change event with a single sort instead of one per document', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  const changes = Array.from({ length: 5 }, (_, index) => ({
+    type: 'upsert' as const,
+    document: {
+      id: `bulk-${index}`,
+      name: `Bulk ${index}`,
+      updatedAt: 10 + index,
+    },
+  }))
+  const sortSpy = vi.spyOn(Array.prototype, 'sort')
+  try {
+    await act(async () => listener({ type: 'batch', changes }))
+    expect(sortSpy).toHaveBeenCalledTimes(1)
+    expect(actions.documents.map((item) => item.id)).toEqual([
+      'bulk-4',
+      'bulk-3',
+      'bulk-2',
+      'bulk-1',
+      'bulk-0',
+      'second',
+      'first',
+    ])
+    sortSpy.mockClear()
+    await act(async () => {
+      for (const change of changes) listener(change)
+    })
+    expect(sortSpy).toHaveBeenCalledTimes(5)
+  } finally {
+    sortSpy.mockRestore()
+  }
+})
+
+it('applies deletes inside a batch and closes the open document', async () => {
+  await mount()
+  const listener = vi.mocked(storage.subscribe).mock.calls[0][0]
+  await act(async () =>
+    listener({
+      type: 'batch',
+      changes: [
+        { type: 'upsert', document: { ...second, name: 'Moved up' } },
+        { type: 'delete', id: first.id },
+      ],
+    }),
+  )
+  expect(actions.documents).toEqual([{ ...second, name: 'Moved up' }])
+  expect(navigate).toHaveBeenCalledWith({ to: '/' })
+})
+
 it('preserves changes received while a library reconciliation is in flight', async () => {
   let resolveRead!: (items: (typeof first)[]) => void
   vi.mocked(storage.list).mockReturnValue(

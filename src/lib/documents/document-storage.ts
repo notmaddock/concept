@@ -1,7 +1,11 @@
 import { openPublicationTransport } from './publication'
 import { Doc } from 'yjs'
 import { localDocumentStorage } from './storage'
-import type { DocumentStorage, DocumentPersistence } from './storage'
+import type {
+  DocumentInfo,
+  DocumentStorage,
+  DocumentPersistence,
+} from './storage'
 import {
   clearSaveStatus,
   DocumentSync,
@@ -19,11 +23,11 @@ import { createRealtimeProvider } from './realtime/factory'
 
 export async function refreshDriveDocuments() {
   const files = await listConceptFiles()
-  await Promise.all(
-    files.map(async (file) => {
+  await localDocumentStorage.patchMany(
+    files.map((file) => {
       const id = `G${file.id}`
       const isReadOnly = isDriveFileReadOnly(file)
-      const initial = {
+      const initial: DocumentInfo = {
         id,
         name: file.name.replace(/\.concept$/i, ''),
         updatedAt: Date.parse(file.modifiedTime ?? '') || Date.now(),
@@ -34,9 +38,10 @@ export async function refreshDriveDocuments() {
           readOnly: isReadOnly,
         },
       }
-      await localDocumentStorage.patch(
+      return {
         id,
-        (current) => ({
+        initial,
+        update: (current: DocumentInfo): DocumentInfo => ({
           ...current,
           readOnly: isReadOnly,
           drive: current.drive
@@ -47,8 +52,7 @@ export async function refreshDriveDocuments() {
             ? current.updatedAt
             : initial.updatedAt,
         }),
-        initial,
-      )
+      }
     }),
   )
   return new Set(files.map((file) => `G${file.id}`))
