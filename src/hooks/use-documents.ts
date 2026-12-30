@@ -5,9 +5,9 @@ import { documentStorage } from '#/lib/documents/document-storage'
 import { documentHash } from '#/lib/documents/document-url'
 import { normalizeDocumentName, packageLimits } from '#/lib/documents/limits'
 import type {
-  DocumentChange,
   DocumentInfo,
   DocumentStorage,
+  SingleDocumentChange,
 } from '#/lib/documents/storage'
 
 export function useDocuments(
@@ -39,7 +39,7 @@ export function useDocuments(
   useEffect(() => {
     let active = true
     let reading = false
-    const changesDuringRead = new Map<string, DocumentChange>()
+    const changesDuringRead = new Map<string, SingleDocumentChange>()
     const refresh = () => {
       if (reading) return
       reading = true
@@ -80,24 +80,34 @@ export function useDocuments(
         })
     }
     const unsubscribe = storage.subscribe((change) => {
+      const changes = change.type === 'batch' ? change.changes : [change]
+      if (!changes.length) return
       if (reading)
-        changesDuringRead.set(
-          change.type === 'upsert' ? change.document.id : change.id,
-          change,
-        )
-      if (change.type === 'upsert') {
-        setDocuments((items) =>
-          [
-            change.document,
-            ...items.filter((item) => item.id !== change.document.id),
-          ].sort((a, b) => b.updatedAt - a.updatedAt),
-        )
-      } else {
-        setDocuments((items) => items.filter((item) => item.id !== change.id))
-        if (!deletePending.current.has(change.id)) {
-          if (change.id === activeId.current) void navigate({ to: '/' })
+        for (const item of changes)
+          changesDuringRead.set(
+            item.type === 'upsert' ? item.document.id : item.id,
+            item,
+          )
+      const hasUpsert = changes.some((item) => item.type === 'upsert')
+      setDocuments((items) => {
+        const next = new Map(items.map((item) => [item.id, item]))
+        for (const item of changes) {
+          if (item.type === 'upsert') next.set(item.document.id, item.document)
+          else next.delete(item.id)
         }
-      }
+        const list = [...next.values()]
+        return hasUpsert ? list.sort((a, b) => b.updatedAt - a.updatedAt) : list
+      })
+      const net = new Map<string, SingleDocumentChange>()
+      for (const item of changes)
+        net.set(item.type === 'upsert' ? item.document.id : item.id, item)
+      const openId = activeId.current
+      const activeChange = openId === undefined ? undefined : net.get(openId)
+      if (
+        activeChange?.type === 'delete' &&
+        !deletePending.current.has(activeChange.id)
+      )
+        void navigate({ to: '/' })
     })
     refresh()
     window.addEventListener('focus', refresh)

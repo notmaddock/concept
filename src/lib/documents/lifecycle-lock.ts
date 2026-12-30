@@ -44,3 +44,59 @@ export async function tryWithDriveCopyLock(
     await withDocumentLock(key, task)
   }
 }
+
+// Holds the drive-copy lock of every id that is currently free while task runs,
+// skipping ids with an in-progress drive copy. Acquisition never queues, so
+// holding several locks at once cannot deadlock against single-lock holders,
+// and task must not acquire further lifecycle locks while they are held.
+export async function withAvailableDriveCopyLocks<T>(
+  ids: Array<string>,
+  task: (held: Array<string>) => Promise<T>,
+): Promise<T> {
+  const unique = [...new Set(ids)]
+  if (typeof navigator !== 'undefined' && 'locks' in navigator) {
+    const granted = new Set<string>()
+    const gate = Promise.withResolvers<void>()
+    const requests = unique.map((id) => {
+      const decided = Promise.withResolvers<void>()
+      const request = navigator.locks.request(
+        lockName(`drive-copy:${id}`),
+        { ifAvailable: true },
+        async (lock) => {
+          if (lock) {
+            granted.add(id)
+            decided.resolve()
+            await gate.promise
+          } else decided.resolve()
+        },
+      )
+      return { decided: decided.promise, request }
+    })
+    await Promise.all(requests.map((entry) => entry.decided))
+    try {
+      return await task(unique.filter((id) => granted.has(id)))
+    } finally {
+      gate.resolve()
+      await Promise.all(requests.map((entry) => entry.request.catch(() => {})))
+    }
+  }
+  const held: Array<string> = []
+  const releases: Array<() => void> = []
+  for (const id of unique) {
+    const key = `drive-copy:${id}`
+    if (lifecycleTasks.has(key)) continue
+    const pending = Promise.withResolvers<void>()
+    lifecycleTasks.set(key, pending.promise)
+    held.push(id)
+    releases.push(() => {
+      pending.resolve()
+      if (lifecycleTasks.get(key) === pending.promise)
+        lifecycleTasks.delete(key)
+    })
+  }
+  try {
+    return await task(held)
+  } finally {
+    for (const release of releases) release()
+  }
+}

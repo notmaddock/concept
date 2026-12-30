@@ -1,9 +1,16 @@
-import { tryWithDriveCopyLock, withDriveCopyLock } from './lifecycle-lock'
+import {
+  withAvailableDriveCopyLocks,
+  withDriveCopyLock,
+} from './lifecycle-lock'
 import { openPublicationTransport } from './publication'
 import { Doc } from 'yjs'
 import { downloadConcept } from './concept-file'
 import { localDocumentStorage } from './storage'
-import type { DocumentStorage, DocumentPersistence } from './storage'
+import type {
+  DocumentInfo,
+  DocumentStorage,
+  DocumentPersistence,
+} from './storage'
 import {
   clearSaveStatus,
   DocumentSync,
@@ -22,41 +29,44 @@ import { normalizeDocumentName } from './limits'
 
 export async function refreshDriveDocuments() {
   const files = await listConceptFiles()
-  await Promise.all(
-    files.map(async (file) => {
-      const id = `G${file.id}`
-      const isReadOnly = isDriveFileReadOnly(file)
-      const initial = {
-        id,
-        name: file.name.replace(/\.concept$/i, ''),
-        updatedAt: Date.parse(file.modifiedTime ?? '') || Date.now(),
+  const descriptors = files.map((file) => {
+    const id = `G${file.id}`
+    const isReadOnly = isDriveFileReadOnly(file)
+    const initial: DocumentInfo = {
+      id,
+      name: file.name.replace(/\.concept$/i, ''),
+      updatedAt: Date.parse(file.modifiedTime ?? '') || Date.now(),
+      readOnly: isReadOnly,
+      drive: {
+        fileId: file.id,
+        offlineAvailable: false,
         readOnly: isReadOnly,
-        drive: {
-          fileId: file.id,
-          offlineAvailable: false,
-          readOnly: isReadOnly,
-        },
-      }
-      await tryWithDriveCopyLock(id, async () => {
-        await localDocumentStorage.patch(
-          id,
-          (current) => ({
-            ...current,
-            importing:
-              current.drive?.fileId === file.id ? undefined : current.importing,
-            readOnly: isReadOnly,
-            drive: current.drive
-              ? { ...current.drive, readOnly: isReadOnly }
-              : undefined,
-            name: current.drive?.dirty ? current.name : initial.name,
-            updatedAt: current.drive?.dirty
-              ? current.updatedAt
-              : initial.updatedAt,
-          }),
-          initial,
-        )
-      })
-    }),
+      },
+    }
+    return {
+      id,
+      initial,
+      update: (current: DocumentInfo): DocumentInfo => ({
+        ...current,
+        importing:
+          current.drive?.fileId === file.id ? undefined : current.importing,
+        readOnly: isReadOnly,
+        drive: current.drive
+          ? { ...current.drive, readOnly: isReadOnly }
+          : undefined,
+        name: current.drive?.dirty ? current.name : initial.name,
+        updatedAt: current.drive?.dirty ? current.updatedAt : initial.updatedAt,
+      }),
+    }
+  })
+  await withAvailableDriveCopyLocks(
+    descriptors.map((descriptor) => descriptor.id),
+    async (held) => {
+      const heldIds = new Set(held)
+      await localDocumentStorage.patchMany(
+        descriptors.filter((descriptor) => heldIds.has(descriptor.id)),
+      )
+    },
   )
   return new Set(files.map((file) => `G${file.id}`))
 }

@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlText } from 'yjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
@@ -11,7 +11,12 @@ import {
 import { downloadConcept } from './concept-file'
 import type * as conceptFileModule from './concept-file'
 import { localDocumentStorage } from './storage'
-import type { DocumentInfo, DocumentPersistence } from './storage'
+import { withDriveCopyLock } from './lifecycle-lock'
+import type {
+  DocumentChange,
+  DocumentInfo,
+  DocumentPersistence,
+} from './storage'
 import { documentSessions, getSaveStatus } from './sync'
 import { initializeDocument } from './initial-document'
 import { serializeConcept } from './serialization'
@@ -24,6 +29,7 @@ import {
   trashConceptFile,
   updateConceptFile,
 } from './drive/api'
+import type { DriveFile } from './drive/api'
 
 const auth = vi.hoisted(() => {
   class AuthRequired extends Error {}
@@ -400,6 +406,214 @@ it('refreshes Drive metadata without replacing a locally pending rename', async 
     drive: { dirty: true, offlineAvailable: true },
   })
   expect(await localDocumentStorage.list()).toHaveLength(1)
+})
+
+function driveFiles(
+  count: number,
+  modifiedTime = '2026-11-03T12:00:00.000Z',
+): Array<DriveFile> {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `file-${index}`,
+    name: `Doc ${index}.concept`,
+    mimeType: 'application/vnd.concept+json',
+    modifiedTime,
+    version: `${index + 1}`,
+  }))
+}
+
+function spyLibraryWrites() {
+  const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put')
+  const transactionSpy = vi.spyOn(IDBDatabase.prototype, 'transaction')
+  return {
+    documentPuts: () =>
+      (putSpy.mock.contexts as Array<{ name: string }>).filter(
+        (context) => context.name === 'documents',
+      ).length,
+    readwriteTransactions: () =>
+      transactionSpy.mock.calls.filter(
+        (args) => args[0] === 'documents' && args[1] === 'readwrite',
+      ).length,
+    clear: () => {
+      putSpy.mockClear()
+      transactionSpy.mockClear()
+    },
+    restore: () => {
+      putSpy.mockRestore()
+      transactionSpy.mockRestore()
+    },
+  }
+}
+
+it('batches a multi-file Drive refresh into one transaction and notification, then skips an unchanged second refresh', async () => {
+  vi.mocked(listConceptFiles).mockResolvedValue(driveFiles(25))
+  const writes = spyLibraryWrites()
+  const listener = vi.fn<(change: DocumentChange) => void>()
+  const unsubscribe = localDocumentStorage.subscribe(listener)
+  try {
+    await refreshDriveDocuments()
+    expect(writes.documentPuts()).toBe(25)
+    expect(writes.readwriteTransactions()).toBe(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledWith({
+      type: 'batch',
+      changes: driveFiles(25).map((file) => ({
+        type: 'upsert',
+        document: expect.objectContaining({ id: `G${file.id}` }),
+      })),
+    })
+    expect(await localDocumentStorage.list()).toHaveLength(25)
+
+    writes.clear()
+    listener.mockClear()
+    await refreshDriveDocuments()
+    expect(writes.documentPuts()).toBe(0)
+    expect(writes.readwriteTransactions()).toBe(1)
+    expect(listener).not.toHaveBeenCalled()
+    expect(await localDocumentStorage.list()).toHaveLength(25)
+  } finally {
+    unsubscribe()
+    writes.restore()
+  }
+})
+
+it('commits only the changed records of a refresh in one batched transaction and notification', async () => {
+  const files = driveFiles(3)
+  vi.mocked(listConceptFiles).mockResolvedValue(files)
+  await refreshDriveDocuments()
+  const writes = spyLibraryWrites()
+  const listener = vi.fn<(change: DocumentChange) => void>()
+  const unsubscribe = localDocumentStorage.subscribe(listener)
+  try {
+    vi.mocked(listConceptFiles).mockResolvedValue([
+      files[0],
+      {
+        ...files[1],
+        name: 'Renamed remote.concept',
+        modifiedTime: '2026-11-04T12:00:00.000Z',
+      },
+      { ...files[2], modifiedTime: '2026-11-05T12:00:00.000Z' },
+    ])
+    await refreshDriveDocuments()
+    expect(writes.documentPuts()).toBe(2)
+    expect(writes.readwriteTransactions()).toBe(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+    const change = listener.mock.calls[0][0]
+    expect(change).toEqual({
+      type: 'batch',
+      changes: [
+        {
+          type: 'upsert',
+          document: expect.objectContaining({ id: 'Gfile-1' }),
+        },
+        {
+          type: 'upsert',
+          document: expect.objectContaining({ id: 'Gfile-2' }),
+        },
+      ],
+    })
+    expect(await localDocumentStorage.get('Gfile-1')).toMatchObject({
+      name: 'Renamed remote',
+      updatedAt: Date.parse('2026-11-04T12:00:00.000Z'),
+    })
+    expect(await localDocumentStorage.get('Gfile-0')).toMatchObject({
+      name: 'Doc 0',
+      updatedAt: Date.parse('2026-11-03T12:00:00.000Z'),
+    })
+  } finally {
+    unsubscribe()
+    writes.restore()
+  }
+})
+
+it('preserves a pending local rename across refreshes without rewriting the unchanged record', async () => {
+  await localDocumentStorage.put({
+    ...info,
+    name: 'Pending rename',
+    drive: { ...info.drive!, dirty: true, offlineAvailable: true },
+  })
+  await refreshDriveDocuments()
+  const writes = spyLibraryWrites()
+  const listener = vi.fn<(change: DocumentChange) => void>()
+  const unsubscribe = localDocumentStorage.subscribe(listener)
+  try {
+    await refreshDriveDocuments()
+    expect(writes.documentPuts()).toBe(0)
+    expect(listener).not.toHaveBeenCalled()
+    expect(await localDocumentStorage.get(info.id)).toMatchObject({
+      name: 'Pending rename',
+      updatedAt: info.updatedAt,
+      drive: { dirty: true, offlineAvailable: true },
+    })
+  } finally {
+    unsubscribe()
+    writes.restore()
+  }
+})
+
+it('skips files with an in-progress copy lock and batches the rest under their locks', async () => {
+  const held = new Set<string>()
+  vi.stubGlobal('navigator', {
+    onLine: true,
+    locks: {
+      request: async (
+        name: string,
+        optionsOrTask:
+          | { ifAvailable?: boolean }
+          | ((lock: object | null) => Promise<unknown>),
+        task?: (lock: object | null) => Promise<unknown>,
+      ) => {
+        const options: { ifAvailable?: boolean } =
+          typeof optionsOrTask === 'function' ? {} : optionsOrTask
+        const callback =
+          typeof optionsOrTask === 'function' ? optionsOrTask : task!
+        if (held.has(name)) {
+          if (options.ifAvailable) return callback(null)
+          throw new Error(`Unexpected queued lock request: ${name}`)
+        }
+        held.add(name)
+        try {
+          return await callback({})
+        } finally {
+          held.delete(name)
+        }
+      },
+    },
+  })
+  const file = {
+    id: info.drive!.fileId,
+    name: `${info.name}.concept`,
+    mimeType: 'application/vnd.concept+json',
+    modifiedTime: '2026-11-03T12:00:00.000Z',
+    version: '3',
+  }
+  const other = {
+    id: 'other-file',
+    name: 'Other.concept',
+    mimeType: 'application/vnd.concept+json',
+    modifiedTime: '2026-11-03T12:00:00.000Z',
+    version: '1',
+  }
+  vi.mocked(listConceptFiles).mockResolvedValue([file, other])
+  await localDocumentStorage.put({ ...info, importing: true })
+
+  const copyGate = Promise.withResolvers<void>()
+  const copying = withDriveCopyLock(info.id, () => copyGate.promise)
+  try {
+    await refreshDriveDocuments()
+    expect((await localDocumentStorage.get(info.id))?.importing).toBe(true)
+    expect(await localDocumentStorage.get('Gother-file')).toMatchObject({
+      name: 'Other',
+    })
+    expect(await localDocumentStorage.list()).toEqual([
+      expect.objectContaining({ id: 'Gother-file' }),
+    ])
+  } finally {
+    copyGate.resolve()
+    await copying
+  }
+  await refreshDriveDocuments()
+  expect((await localDocumentStorage.get(info.id))?.importing).toBeUndefined()
+  expect(await localDocumentStorage.list()).toHaveLength(2)
 })
 
 it('trashes a Drive document before removing its local registration', async () => {
