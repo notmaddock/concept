@@ -19,6 +19,7 @@ import {
   prepareGoogleDriveAuth,
   disconnectGoogleDrive,
   isGoogleDriveConnected,
+  isGoogleDriveConfigured,
   subscribeGoogleDriveAuth,
 } from '#/lib/documents/drive/auth'
 import {
@@ -98,6 +99,8 @@ function useWorkspaceState(id?: string) {
   const [pageSetupOpen, setPageSetupOpen] = useState(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
+  const [shareDriveFileId, setShareDriveFileId] = useState<string>()
+  const shareAfterSaveRef = useRef(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [changelogOpen, setChangelogOpen] = useState(false)
   const [changelogUnseen, setChangelogUnseen] = useState(false)
@@ -122,6 +125,7 @@ function useWorkspaceState(id?: string) {
     isGoogleDriveConnected,
     () => false,
   )
+  const driveAvailable = isGoogleDriveConfigured()
   const [connectionRevision, setConnectionRevision] = useState(0)
   const saveStatus = useSyncExternalStore(
     subscribeSaveStatus,
@@ -338,9 +342,31 @@ function useWorkspaceState(id?: string) {
 
   const saveToDrive = useCallback(() => setSaveToDriveOpen(true), [])
 
+  const onSaveToDriveOpenChange = useCallback((open: boolean) => {
+    setSaveToDriveOpen(open)
+    if (!open) shareAfterSaveRef.current = false
+  }, [])
+
+  const copyToCloud = useCallback(() => {
+    if (isGoogleDriveConfigured()) {
+      shareAfterSaveRef.current = true
+      setSaveToDriveOpen(true)
+    } else {
+      void downloadDocument()
+    }
+  }, [downloadDocument])
+
   const onDriveSaved = useCallback(
     async (savedId: string) => {
+      const offerShare = shareAfterSaveRef.current
+      shareAfterSaveRef.current = false
       setSaveToDriveOpen(false)
+      if (offerShare) {
+        setShareDriveFileId(
+          savedId.startsWith('G') ? savedId.slice(1) : undefined,
+        )
+        setShareOpen(true)
+      }
       await navigate({ to: '/', hash: documentHash(savedId) })
       setDriveLoading(true)
       try {
@@ -386,6 +412,10 @@ function useWorkspaceState(id?: string) {
     setChangelogOpen(true)
   }, [])
   const shareDocument = useCallback(() => setShareOpen(true), [])
+  const onShareOpenChange = useCallback((open: boolean) => {
+    setShareOpen(open)
+    if (!open) setShareDriveFileId(undefined)
+  }, [])
   const openPageSetup = useCallback(() => setPageSetupOpen(true), [])
   const importDocument = useCallback((format: ImportFormat) => {
     setFileAction(format)
@@ -435,8 +465,10 @@ function useWorkspaceState(id?: string) {
       connectDrive,
       saveToDrive,
       saveToDriveOpen,
-      onSaveToDriveOpenChange: setSaveToDriveOpen,
+      onSaveToDriveOpenChange,
       onDriveSaved,
+      copyToCloud,
+      driveAvailable,
       syncNow,
       setOfflineAvailable,
       enabled: Boolean(document),
@@ -451,8 +483,9 @@ function useWorkspaceState(id?: string) {
       changelogUnseen,
       showChangelog,
       shareOpen,
-      onShareOpenChange: setShareOpen,
+      onShareOpenChange,
       shareDocument,
+      shareDriveFileId,
       pageSetupOpen,
       onPageSetupOpenChange: setPageSetupOpen,
       outlineOpen,
@@ -486,7 +519,10 @@ function useWorkspaceState(id?: string) {
       connectDrive,
       saveToDrive,
       saveToDriveOpen,
+      onSaveToDriveOpenChange,
       onDriveSaved,
+      copyToCloud,
+      driveAvailable,
       syncNow,
       setOfflineAvailable,
       detailsOpen,
@@ -495,7 +531,9 @@ function useWorkspaceState(id?: string) {
       changelogUnseen,
       showChangelog,
       shareOpen,
+      onShareOpenChange,
       shareDocument,
+      shareDriveFileId,
       pageSetupOpen,
       outlineOpen,
       openDocument,
@@ -560,8 +598,10 @@ export function DocumentWorkspaceProvider({
           <DocumentShareDialog
             open={workspace.shareOpen}
             onOpenChange={workspace.onShareOpenChange}
-            onCopy={workspace.copyDocument}
-            driveFileId={document?.drive?.fileId}
+            onSaveToDrive={workspace.copyToCloud}
+            onDownload={workspace.downloadDocument}
+            driveAvailable={workspace.driveAvailable}
+            driveFileId={workspace.shareDriveFileId ?? document?.drive?.fileId}
           />
         )}
         {fileAction && (
