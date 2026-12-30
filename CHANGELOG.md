@@ -1,5 +1,64 @@
 # Changelog
 
+## [0.4.1](https://github.com/notmaddock/concept/compare/v0.4.0...v0.4.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **documents:** address drive disconnect review findings ([9ef87e7](https://github.com/notmaddock/concept/commit/9ef87e7cf3bda761b66b911a17134c607f27ae1b))
+* **documents:** address review findings on the delete dialog ([7923a5f](https://github.com/notmaddock/concept/commit/7923a5f65ef046a0137433885acf99432833b3cd))
+* **documents:** address review of Drive metadata preview ([415f25d](https://github.com/notmaddock/concept/commit/415f25d0a30f17ef633a15064ad0a3c552298e57))
+* **documents:** coordinate drive copy staging and direct recovery ([fc2e5d3](https://github.com/notmaddock/concept/commit/fc2e5d38ff8d351cf9a624ddbad4991c8f143d7b))
+* **documents:** enforce the package size limit before admitting assets ([0d3c9df](https://github.com/notmaddock/concept/commit/0d3c9dfa9c26bd8543eb5506aa0eddf69003a411))
+* **documents:** enforce the package size limit before admitting assets ([ebdf4fe](https://github.com/notmaddock/concept/commit/ebdf4feda74f4411ae53e649c4f85466f8b9bbd7))
+* **documents:** guard empty batches and merges and avoid duplicate open errors ([7c2d494](https://github.com/notmaddock/concept/commit/7c2d494e61edf98598a2c7af8adeb4c4dbda4c8f))
+* **documents:** guard local save retry against stale flush outcomes ([7fbe0c8](https://github.com/notmaddock/concept/commit/7fbe0c848f452e02131e54c3549d927b061b0b6e))
+* **documents:** keep local editor session across Drive connection changes ([312b4ff](https://github.com/notmaddock/concept/commit/312b4ff8e06bb5ddbf51d9d237774bb444843f93))
+* **documents:** keep local editor session across Drive connection changes ([1f8ab2b](https://github.com/notmaddock/concept/commit/1f8ab2b6306763e8e84212aaca21f02dcf5d0f18))
+* **documents:** make local save retries write to disk ([d36e483](https://github.com/notmaddock/concept/commit/d36e48378796e84e9a11d643aa9e124608cfafe7))
+* **documents:** make local save retries write to disk ([94f33d9](https://github.com/notmaddock/concept/commit/94f33d9e5133547d907678993ebeac0257a0b996))
+* **documents:** make share-to-drive state reactive and reset on document switch ([27c6c24](https://github.com/notmaddock/concept/commit/27c6c242a70fb9ee03985f0fc8dd1bea51cb0f8f))
+* **documents:** name the real consequence in the delete dialog ([1280c31](https://github.com/notmaddock/concept/commit/1280c3110207de12ff401041b6e0dd85a1d94f70))
+* **documents:** name the real consequence in the delete dialog ([cf86b53](https://github.com/notmaddock/concept/commit/cf86b53f8fc2bd024c36cac688f90b425c3545ff))
+* **documents:** persist asset bytes for webkit indexeddb ([4028a88](https://github.com/notmaddock/concept/commit/4028a88305fdd412e1cdace883cab7421f7645fe))
+* **documents:** preview Drive files from metadata without seeding local state ([4e7a566](https://github.com/notmaddock/concept/commit/4e7a566b43b613b6221a6b6f61ab452ebe630753))
+* **documents:** preview Drive files from metadata without seeding local state ([7865ffa](https://github.com/notmaddock/concept/commit/7865ffad5cbf24959f9d10b6a6d7df1e0db2160e))
+* **documents:** recheck repository state after reading asset bytes ([fda96e5](https://github.com/notmaddock/concept/commit/fda96e52033a9fd5854a61b62139b38fd2e1ee85))
+* **documents:** recover interrupted drive copies on refresh ([f5f4656](https://github.com/notmaddock/concept/commit/f5f465630f73102eae08ec97cb082a72ab547414))
+* **documents:** recover interrupted drive copies on refresh ([387f86f](https://github.com/notmaddock/concept/commit/387f86ffca26047b0c3d2befb258619b554c2e1f))
+* **documents:** reject invalid titles and restore rejected renames ([8caa3b8](https://github.com/notmaddock/concept/commit/8caa3b822d15c35186739005c8ec1befa62106ed))
+* **documents:** reject invalid titles and restore rejected renames ([245ea1e](https://github.com/notmaddock/concept/commit/245ea1e3cff3121fa9ba91c445e5619a579b2676))
+* **documents:** route local Share copy to Save to Google Drive ([3025f1e](https://github.com/notmaddock/concept/commit/3025f1ec6ed4488c86fa29ea66812f578d53719f))
+* **documents:** route local Share copy to Save to Google Drive ([e445cae](https://github.com/notmaddock/concept/commit/e445cae3c40d8b0f3bfe05e74ed8a05a0859c6b6))
+* **documents:** verify offline copies before drive disconnect ([773e4a4](https://github.com/notmaddock/concept/commit/773e4a488124ff77c8e864a05afb4289fad1e2f9))
+* **documents:** verify offline copies before drive disconnect ([6bdf107](https://github.com/notmaddock/concept/commit/6bdf107ba67b4b1c6cb22da6d1ac241aac1ac43e))
+* **drive:** address picker cancellation review findings ([e01c5f4](https://github.com/notmaddock/concept/commit/e01c5f410a720643e2c4f3b9b8ac51a169483dba))
+* **drive:** keep recovery screen when the Drive picker is cancelled ([c8ae654](https://github.com/notmaddock/concept/commit/c8ae654a826ec176474ed44d8870d2c617e132e5))
+* **drive:** keep recovery screen when the Drive picker is cancelled ([cc0cac4](https://github.com/notmaddock/concept/commit/cc0cac4d9e770c1e18f46d0ad732daad70d95021))
+* **nova:** address PR review findings for image keyboard scoping ([dbe6e26](https://github.com/notmaddock/concept/commit/dbe6e2619bf9c9dffb260b91a6a71d65a755b878))
+* **nova:** address review of cut fallback preserving image selection ([8848b14](https://github.com/notmaddock/concept/commit/8848b14bb4dbbb08324c5275fdf9447b01c4662b))
+* **nova:** preserve image selection when cut cannot transfer embedded images ([2fa322b](https://github.com/notmaddock/concept/commit/2fa322bf5207c6159adc7d3f7d634a012d4a5580))
+* **nova:** preserve image selection when cut cannot transfer embedded images ([745ab15](https://github.com/notmaddock/concept/commit/745ab15d235217e93536b592027a365764b69325))
+* **nova:** scope image control stopPropagation to editor keys ([058392e](https://github.com/notmaddock/concept/commit/058392eb042a7f92f851c18c7671efd21d3a2712))
+* **nova:** scope image keyboard handling and unnest interactive controls ([4cc115f](https://github.com/notmaddock/concept/commit/4cc115fdb237ddb6f485e903ac80c03c21080f1d))
+* **nova:** scope image keyboard handling and unnest interactive controls ([8c4f32d](https://github.com/notmaddock/concept/commit/8c4f32d30fbcaf4c6be00923ce7f038ab277ebf7))
+* **nova:** stop image control keys from inserting paragraphs ([73ac520](https://github.com/notmaddock/concept/commit/73ac520f4ea3a1439bc7ec703dd70686962de8f4))
+* pin jsdom to 31.2.0 until Vitest ships jsdom 31.3 Blob fix ([9f7eb3c](https://github.com/notmaddock/concept/commit/9f7eb3c6d1287043954271bbbd5345ba559e1a50))
+
+
+### Performance Improvements
+
+* **documents:** batch Drive library refresh writes and notifications ([0a005be](https://github.com/notmaddock/concept/commit/0a005be823cff230a93c773109eea623e0a0b601))
+* **documents:** batch Drive library refresh writes and notifications ([f71e987](https://github.com/notmaddock/concept/commit/f71e9875aa2ae1aa5cc58c9c6d463069a94d2dc4))
+* **documents:** defer local revision metadata until the save status popover opens ([838b6ce](https://github.com/notmaddock/concept/commit/838b6ce15a75bc023439d0cda7e6428a292d1553))
+* **documents:** defer local revision metadata until the save status popover opens ([878d4b7](https://github.com/notmaddock/concept/commit/878d4b7d4c78ff00994a26ec14bd4697307fdc76))
+* **documents:** harden batched Drive refresh against review findings ([340c321](https://github.com/notmaddock/concept/commit/340c3214f81c3cd52c050dadcde714dd4844b633))
+* **documents:** harden deferred revision metadata against stale display and lifecycle races ([4fa1f83](https://github.com/notmaddock/concept/commit/4fa1f8359a81d6c1b32c2ce15e93958a6b18282f))
+* **documents:** reset popover-driven revision metadata requests when the document closes ([fc5ad9b](https://github.com/notmaddock/concept/commit/fc5ad9b389e82da20683f5867d621ce6c2cee915))
+* **nova:** assign heading DOM ids per element from the shared outline read ([5a2e8d7](https://github.com/notmaddock/concept/commit/5a2e8d715708a6e6dd963493b823716ad2718e24))
+* **nova:** share one outline read per committed editor state ([463641e](https://github.com/notmaddock/concept/commit/463641e0fd13ac76aead989633f8fd01eb44562e))
+* **nova:** share one outline read per committed editor state ([e16c0dc](https://github.com/notmaddock/concept/commit/e16c0dc809c058b41e87d9b06f2b412c6a68292c))
+
 ## [0.4.0](https://github.com/notmaddock/concept/compare/v0.3.0...v0.4.0) (2026-12-12)
 
 
