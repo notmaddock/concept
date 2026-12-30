@@ -12,7 +12,7 @@ import {
   headingFragment,
   headingFromFragment,
 } from '#/lib/documents/document-url'
-import { $readOutline } from './outline'
+import { readOutline } from './outline'
 
 const visited = new WeakMap<LexicalEditor, string>()
 
@@ -53,6 +53,8 @@ export function HeadingNavigationPlugin({
   useEffect(() => {
     if (!ready) return
     let anchors = new Set<HTMLElement>()
+    let lastRoot: HTMLElement | null = null
+    let lastHeadingIds = ''
     const synchronize = (state = editor.getEditorState()) => {
       const { pathname, hash } = window.location
       if (
@@ -62,22 +64,34 @@ export function HeadingNavigationPlugin({
       )
         return
       const destination = headingFromFragment(hash)
-      const nextAnchors = new Set<HTMLElement>()
+      const headings = readOutline(state)
+      const headingIds = headings.map(({ key, id }) => `${key}:${id}`).join(';')
+      const root = editor.getRootElement()
+      const reassign = root !== lastRoot || headingIds !== lastHeadingIds
+      lastRoot = root
+      lastHeadingIds = headingIds
       let target: NodeKey | undefined
-      for (const { key, id } of state.read($readOutline)) {
-        const element = editor.getElementByKey(key)
-        if (!element) continue
-        const fragment = headingFragment(id, window.location)
-        if (element.id !== fragment) element.id = fragment
-        if (!anchors.delete(element)) element.tabIndex = -1
-        nextAnchors.add(element)
-        if (id === destination) target = key
+      if (reassign) {
+        const nextAnchors = new Set<HTMLElement>()
+        for (const { key, id } of headings) {
+          const element = editor.getElementByKey(key)
+          if (!element) continue
+          const fragment = headingFragment(id, window.location)
+          if (element.id !== fragment) element.id = fragment
+          if (!anchors.delete(element)) element.tabIndex = -1
+          nextAnchors.add(element)
+          if (id === destination) target = key
+        }
+        for (const element of anchors) {
+          element.removeAttribute('id')
+          element.removeAttribute('tabindex')
+        }
+        anchors = nextAnchors
+      } else {
+        for (const { key, id } of headings) {
+          if (id === destination) target = key
+        }
       }
-      for (const element of anchors) {
-        element.removeAttribute('id')
-        element.removeAttribute('tabindex')
-      }
-      anchors = nextAnchors
       if (!destination) visited.delete(editor)
       if (target && visited.get(editor) !== hash) {
         visited.set(editor, hash)
