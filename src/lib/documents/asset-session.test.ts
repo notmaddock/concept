@@ -87,6 +87,17 @@ it('does not insert a dangling local reference when persistence fails', async ()
   expect(options.requestSave).not.toHaveBeenCalled()
 })
 
+it('rejects an empty batch when the asset session has closed', async () => {
+  repository.close()
+  const options = insertionOptions()
+  await expect(
+    insertDocumentAssets({ ...options, blobs: [] }),
+  ).rejects.toMatchObject({ code: 'closed' })
+  expect(options.insert).not.toHaveBeenCalled()
+  expect(options.flush).not.toHaveBeenCalled()
+  expect(options.requestSave).not.toHaveBeenCalled()
+})
+
 it('rechecks cancellation, permission and editor lifetime after the durable put', async () => {
   for (const reason of ['cancel', 'permission', 'closed'] as const) {
     const controller = new AbortController()

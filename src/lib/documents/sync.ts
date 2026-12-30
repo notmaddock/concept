@@ -13,6 +13,7 @@ import {
   documentAssets,
   IncompleteAssetsError,
 } from './working'
+import type { AssetDescriptor } from './assets'
 import { assetRetryPolicy } from './limits'
 import { collectReferences } from './references'
 import { readConcept, decodeUpdate, parseConcept } from './concept-file'
@@ -254,12 +255,10 @@ export class DocumentSync {
       try {
         await this.download()
       } catch (error) {
-        this.fail(error, error instanceof PackageSizeError && hasCachedContent)
-        if (
-          !(this.info.drive.offlineAvailable || this.dirty) ||
-          !hasCachedContent
-        )
-          throw error
+        const keepLocal =
+          (this.info.drive.offlineAvailable || this.dirty) && hasCachedContent
+        this.fail(error, error instanceof PackageSizeError && keepLocal)
+        if (!keepLocal) throw error
       }
     } else if (
       this.doc.getMap<string>('metadata').get('name') !== this.info.name
@@ -516,37 +515,40 @@ export class DocumentSync {
           ? localName
           : remoteName
       }
+      const checkMerge = (inventory: ReadonlyArray<AssetDescriptor>) => {
+        // Check a disposable merge before either the new bytes or the remote
+        // Yjs changes become part of the local working copy.
+        const merged = new Doc()
+        try {
+          applyUpdate(merged, encodeStateAsUpdate(this.doc))
+          applyUpdate(merged, incoming.update)
+          const name = mergedName()
+          const metadata = merged.getMap<string>('metadata')
+          if (metadata.get('name') !== name) metadata.set('name', name)
+          assertPackageFits(
+            name,
+            encodeStateAsUpdate(merged).byteLength,
+            inventory,
+          )
+        } catch (error) {
+          if (!(error instanceof PackageSizeError)) throw error
+          this.etag = undefined
+          throw new PackageSizeError(
+            'Combining these changes would exceed the package size limit. Download your local changes and split the content into separate documents.',
+          )
+        } finally {
+          merged.destroy()
+        }
+      }
       const repository = documentAssets(this.doc)
       if (repository) {
         await repository.importAssets(
           incoming.assets,
           this.abort.signal,
-          (inventory) => {
-            // Check a disposable merge before either the new bytes or the remote
-            // Yjs changes become part of the local working copy.
-            const merged = new Doc()
-            try {
-              applyUpdate(merged, encodeStateAsUpdate(this.doc))
-              applyUpdate(merged, incoming.update)
-              const name = mergedName()
-              const metadata = merged.getMap<string>('metadata')
-              if (metadata.get('name') !== name) metadata.set('name', name)
-              assertPackageFits(
-                name,
-                encodeStateAsUpdate(merged).byteLength,
-                inventory,
-              )
-            } catch (error) {
-              if (!(error instanceof PackageSizeError)) throw error
-              this.etag = undefined
-              throw new PackageSizeError(
-                'Combining these changes would exceed the package size limit. Download your local changes and split the content into separate documents.',
-              )
-            } finally {
-              merged.destroy()
-            }
-          },
+          checkMerge,
         )
+      } else {
+        checkMerge([])
       }
       if (this.isStopped()) return
       const name = mergedName()

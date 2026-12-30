@@ -4,8 +4,13 @@ import {
   registerAssetReferenceCollector,
 } from './references'
 import { Blob as NodeBlob } from 'node:buffer'
-import { readPackage, writePackage } from './package'
-import { attachDocumentAssets } from './working'
+import {
+  PackageSizeError,
+  readPackage,
+  snapshotRevision,
+  writePackage,
+} from './package'
+import { attachDocumentAssets, captureRevisionSnapshot } from './working'
 import { describeAsset } from './assets'
 import type { AssetRecord, AssetRepository } from './assets'
 import {
@@ -983,6 +988,49 @@ it('leaves explicit recovery failures to the calling action to report once', asy
   expect(toast.error).not.toHaveBeenCalled()
   expect(write).not.toHaveBeenCalled()
   expect(info.drive?.dirty).toBe(true)
+})
+
+it.each([false, true])(
+  'only reports a size failure in sync when keeping the clean cache (offlineAvailable=%s)',
+  async (offlineAvailable) => {
+    info.drive!.offlineAvailable = offlineAvailable
+    info.drive!.savedRevision = await snapshotRevision(
+      await captureRevisionSnapshot(info.name, local),
+    )
+    const error = new PackageSizeError()
+    read.mockRejectedValueOnce(error)
+    if (offlineAvailable) {
+      await start()
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith(error.message, {
+        id: `drive-sync:${info.id}`,
+      })
+    } else {
+      await expect(start()).rejects.toBe(error)
+      expect(toast.error).not.toHaveBeenCalled()
+    }
+  },
+)
+
+it('checks the merged Yjs size without an asset repository', async () => {
+  unsubscribeAssets()
+  await start()
+  packageLimits.packageBytes = 2400
+  local.getText('root').insert(0, 'a'.repeat(1200))
+  remote.getText('root').insert(0, 'b'.repeat(1200))
+  const before = encodeStateAsUpdate(local)
+  const latest = version('"peer"')
+  metadata.mockResolvedValue(latest)
+  read.mockResolvedValue({
+    ...latest,
+    content: await packageBytes(remote, []),
+  })
+  await session.sync(true)
+  expect(encodeStateAsUpdate(local)).toEqual(before)
+  expect(getSaveStatus(info.id)).toMatchObject({
+    phase: 'error',
+    error: expect.stringContaining('size limit'),
+  })
+  expect(write).not.toHaveBeenCalled()
 })
 
 it('rejects an oversized Drive union before importing assets or applying remote changes and stops retries', async () => {

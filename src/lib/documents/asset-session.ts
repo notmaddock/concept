@@ -35,19 +35,17 @@ async function admitAssets(
   blobs: ReadonlyArray<Blob>,
   insert: (descriptors: ReadonlyArray<AssetDescriptor>) => void,
 ) {
-  const ensureEditable = () => {
+  const ensureSession = (expected?: AssetRepository) => {
     signal?.throwIfAborted()
     if (!isAlive()) throw new AssetInsertionError('closed')
     if (!canEdit()) throw new AssetInsertionError('read-only')
-  }
-  ensureEditable()
-  const repository = documentAssets(doc)
-  if (!repository) throw new AssetInsertionError('storage-unavailable')
-  const ensureSession = () => {
-    ensureEditable()
-    if (repository.closed || documentAssets(doc) !== repository)
+    const current = documentAssets(doc)
+    if (current?.closed || (expected && current !== expected))
       throw new AssetInsertionError('closed')
+    if (!current) throw new AssetInsertionError('storage-unavailable')
+    return current
   }
+  const repository = ensureSession()
   if (!blobs.length) {
     insert([])
     return []
@@ -55,7 +53,7 @@ async function admitAssets(
   const descriptors = await repository.putMany(
     blobs,
     (inventory) => {
-      ensureSession()
+      ensureSession(repository)
       const name =
         doc.getMap<string>('metadata').get('name')?.trim() ||
         'Untitled document'
@@ -69,7 +67,7 @@ async function admitAssets(
     },
     signal,
   )
-  ensureSession()
+  ensureSession(repository)
   // Let the editor binding own its Yjs transaction origin. An outer transaction
   // masks that origin, so the binding mistakes its own update for a remote edit.
   // A discrete editor update synchronizes all references before the flush below.
