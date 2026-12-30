@@ -46,6 +46,60 @@ it('identifies a local save destination', async () => {
   expect(driveIcon?.classList.contains('animate-spin')).toBe(false)
 })
 
+it('offers a local retry and a download fallback after a local save error', async () => {
+  const onRetry = vi.fn()
+  const onDownload = vi.fn()
+  await act(async () => {
+    harness.root.render(
+      <DocumentSaveStatus
+        status={{ phase: 'error', error: 'Could not save locally.' }}
+        onRetry={onRetry}
+        onDownload={onDownload}
+      />,
+    )
+  })
+  const trigger = harness.container.querySelector('button')!
+  expect(trigger.getAttribute('aria-label')).toBe('Could not save locally')
+  await act(async () => trigger.click())
+  const buttons = Array.from(document.body.querySelectorAll('button'))
+  const retry = buttons.find(
+    (button) => button.textContent === 'Retry local save',
+  )!
+  const download = buttons.find((button) =>
+    button.textContent.includes('Download a copy'),
+  )!
+  expect(retry).toBeDefined()
+  expect(download).toBeDefined()
+  await act(async () => retry.click())
+  expect(onRetry).toHaveBeenCalledOnce()
+  await act(async () => download.click())
+  expect(onDownload).toHaveBeenCalledOnce()
+})
+
+it('keeps Sync now and hides the download fallback for Drive documents', async () => {
+  const onRetry = vi.fn()
+  const onDownload = vi.fn()
+  await act(async () => {
+    harness.root.render(
+      <DocumentSaveStatus
+        status={{ phase: 'error' }}
+        provider="google-drive"
+        onRetry={onRetry}
+        onDownload={onDownload}
+      />,
+    )
+  })
+  await act(async () => harness.container.querySelector('button')!.click())
+  const buttons = Array.from(document.body.querySelectorAll('button'))
+  expect(buttons.some((button) => button.textContent === 'Sync now')).toBe(true)
+  expect(
+    buttons.some((button) => button.textContent.includes('Download a copy')),
+  ).toBe(false)
+  expect(
+    buttons.some((button) => button.textContent === 'Retry local save'),
+  ).toBe(false)
+})
+
 it('uses a controlled offline switch and exposes the containing folder action', async () => {
   const onOfflineChange = vi.fn()
   const onOpenContainingFolder = vi.fn()
