@@ -1,5 +1,6 @@
 import { openPublicationTransport } from './publication'
 import { Doc } from 'yjs'
+import { downloadConcept } from './concept-file'
 import { localDocumentStorage } from './storage'
 import type { DocumentStorage, DocumentPersistence } from './storage'
 import {
@@ -203,6 +204,26 @@ function openDocumentSession(id: string, doc: Doc, background = false) {
       })()
       return closing
     },
+  }
+}
+
+export async function downloadDocumentRecoveryCopy(id: string) {
+  const info = await localDocumentStorage.get(id)
+  if (!info) throw new Error('Document not found')
+  const active = documentSessions.get(id)
+  if (active) {
+    await active.recoverAssets()
+    await downloadConcept(documentName(active.doc, info.name), active.doc)
+    return
+  }
+  const doc = new Doc()
+  const session = localDocumentStorage.open(id, doc)
+  try {
+    await session.whenSynced
+    await downloadConcept(info.name, doc)
+  } finally {
+    await session.destroy()
+    doc.destroy()
   }
 }
 
