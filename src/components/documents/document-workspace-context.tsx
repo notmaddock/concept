@@ -364,12 +364,17 @@ function useWorkspaceState(id?: string) {
     void documentSessions.get(document?.id ?? '')?.sync(true)
   }, [document?.id])
 
-  const requestRevisionMetadata = useCallback(
-    (open: boolean) => {
-      if (document?.id) setRevisionMetadataRequested(document.id, open)
-    },
-    [document?.id],
-  )
+  const [revisionMetadataOpen, setRevisionMetadataOpen] = useState(false)
+  const requestRevisionMetadata = useCallback((open: boolean) => {
+    setRevisionMetadataOpen(open)
+  }, [])
+  useEffect(() => {
+    if (!document?.id) return
+    setRevisionMetadataRequested(document.id, revisionMetadataOpen)
+    return () => {
+      setRevisionMetadataRequested(document.id, false)
+    }
+  }, [document?.id, revisionMetadataOpen])
 
   const setOfflineAvailable = useCallback(
     (value: boolean) => {
