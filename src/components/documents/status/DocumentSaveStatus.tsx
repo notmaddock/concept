@@ -4,6 +4,7 @@ import {
   CloudCheckIcon,
   CloudOffIcon,
   CloudUploadIcon,
+  DownloadIcon,
   FolderOpenIcon,
   HardDriveIcon,
   LoaderCircleIcon,
@@ -53,6 +54,7 @@ export function DocumentSaveStatus({
   onOfflineChange,
   onOpenContainingFolder,
   onOpenChange,
+  onDownload,
 }: {
   status: SaveStatus
   provider?: 'google-drive'
@@ -62,6 +64,7 @@ export function DocumentSaveStatus({
   onOfflineChange?: (value: boolean) => void
   onOpenContainingFolder?: () => void
   onOpenChange?: (open: boolean) => void
+  onDownload?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
@@ -220,9 +223,15 @@ export function DocumentSaveStatus({
         ) &&
           onRetry && (
             <Button variant="outline" size="sm" onClick={onRetry}>
-              Sync now
+              {provider ? 'Sync now' : 'Retry local save'}
             </Button>
           )}
+        {!provider && status.phase === 'error' && onDownload && (
+          <Button variant="outline" size="sm" onClick={onDownload}>
+            <DownloadIcon className="size-4" />
+            Download a copy
+          </Button>
+        )}
       </PopoverContent>
     </Popover>
   )
