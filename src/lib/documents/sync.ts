@@ -348,7 +348,9 @@ export class DocumentSync {
             this.publish('local')
           }
         })
-        .catch((error: unknown) => this.fail(error))
+        .catch((error: unknown) => {
+          if (version === this.version) this.fail(error)
+        })
       return
     }
     const nextName = documentName(this.doc, this.info.name)
@@ -477,7 +479,8 @@ export class DocumentSync {
   }
 
   private check = () => {
-    if (!this.sizeBlocked) void this.sync(true)
+    if (!this.info.drive || this.sizeBlocked) return
+    void this.sync(true)
   }
 
   private async download(initial?: DriveFileVersion) {
@@ -601,13 +604,13 @@ export class DocumentSync {
 
   sync(checkRemote = false): Promise<void> {
     if (this.running) {
-      if (checkRemote) this.reconcileAgain = true
+      if (checkRemote && this.info.drive) this.reconcileAgain = true
       return this.running
     }
     if (
       this.stopped ||
-      !this.info.drive ||
-      ((!this.dirty || this.sizeBlocked) && !checkRemote)
+      (!this.dirty && (!checkRemote || !this.info.drive)) ||
+      (this.info.drive && this.sizeBlocked && !checkRemote)
     )
       return Promise.resolve()
     clearTimeout(this.idle)
@@ -633,13 +636,29 @@ export class DocumentSync {
   }
 
   private async run(checkRemote: boolean) {
+    if (!this.info.drive) {
+      const version = this.version
+      this.publish('saving')
+      try {
+        await this.persistence.flush?.()
+      } catch (error) {
+        if (version === this.version) throw error
+        return
+      }
+      if (this.isStopped()) return
+      if (version === this.version) {
+        this.dirty = false
+        this.publish('local')
+      }
+      return
+    }
     if (checkRemote || !this.etag) {
       const current =
         this.etag && this.acknowledged
           ? await getFileMetadata(
-              this.info.drive!.fileId,
+              this.info.drive.fileId,
               this.abort.signal,
-              this.info.drive!.resourceKey,
+              this.info.drive.resourceKey,
             )
           : undefined
       if (current)
@@ -702,13 +721,13 @@ export class DocumentSync {
             ? this.remoteFilename
             : undefined
         const remote = await updateConceptFile(
-          this.info.drive!.fileId,
+          this.info.drive.fileId,
           name,
           content,
           this.etag!,
           filename,
           this.abort.signal,
-          this.info.drive!.resourceKey,
+          this.info.drive.resourceKey,
         )
         if (this.isStopped()) return
         this.etag = remote.etag
@@ -717,7 +736,7 @@ export class DocumentSync {
         this.publication?.publish({
           protocol: 1,
           storage: 'google-drive',
-          fileId: this.info.drive!.fileId,
+          fileId: this.info.drive.fileId,
           validator: remote.etag,
           revision,
         })
@@ -790,6 +809,7 @@ export class DocumentSync {
       Boolean(this.remoteFilename) &&
       documentName(this.doc, this.info.name) !==
         this.remoteFilename!.replace(/\.concept$/i, '')
+    const localFailure = !this.info.drive
     if (!this.stopped) {
       if (renameFailed) {
         if (
@@ -803,14 +823,18 @@ export class DocumentSync {
       } else if (
         notify &&
         !auth &&
-        (typeof navigator === 'undefined' || navigator.onLine)
+        (localFailure || typeof navigator === 'undefined' || navigator.onLine)
       )
         toast.error(message, {
           id: `drive-sync:${this.info.id}`,
         })
     }
+    const offline =
+      Boolean(this.info.drive) &&
+      typeof navigator !== 'undefined' &&
+      !navigator.onLine
     this.publish(
-      auth ? 'auth-required' : !navigator.onLine ? 'offline' : 'error',
+      auth ? 'auth-required' : offline ? 'offline' : 'error',
       message,
     )
     const retryable =
@@ -835,7 +859,7 @@ export class DocumentSync {
   }
 
   requestUrgentSave() {
-    if (this.stopped || this.isReadOnly) return
+    if (this.stopped || this.isReadOnly || !this.info.drive) return
     this.dirty = true
     if (this.running) this.urgent = true
     else void this.sync()
