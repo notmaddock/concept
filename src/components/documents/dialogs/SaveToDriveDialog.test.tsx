@@ -60,6 +60,9 @@ function repository(
     async list() {
       return assets.map((asset) => asset.descriptor)
     },
+    async putMany(blobs) {
+      return Promise.all(blobs.map((blob) => this.put(blob)))
+    },
     async get(id) {
       return assets.find((asset) => asset.descriptor.id === id)?.blob
     },

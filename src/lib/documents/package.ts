@@ -36,6 +36,15 @@ export class PackageValidationError extends Error {
   readonly code = 'invalid-package'
 }
 
+export class PackageSizeError extends PackageValidationError {
+  constructor(
+    message = 'The document exceeds the package size limit. Try smaller images or split the content into separate documents.',
+  ) {
+    super(message)
+    this.name = 'PackageSizeError'
+  }
+}
+
 export class IncompleteAssetsError extends Error {
   readonly code = 'incomplete-assets'
   constructor(readonly missingAssets: readonly AssetId[]) {
@@ -83,7 +92,9 @@ const compareIds = (a: AssetId, b: AssetId) => (a < b ? -1 : a > b ? 1 : 0)
 
 function validateUpdate(update: Uint8Array, limits: PackageLimits) {
   if (update.byteLength > limits.documentBytes)
-    fail('Document exceeds the size limit')
+    throw new PackageSizeError(
+      'The document content exceeds the size limit. Split it into separate documents.',
+    )
   const doc = new Doc()
   try {
     applyUpdate(doc, update)
@@ -390,7 +401,7 @@ export async function readPackage(
   checkSignal(options.signal)
   const binaryInput = ArrayBuffer.isView(input)
   const size = binaryInput ? input.byteLength : input.size
-  if (size > limits.packageBytes) fail('Concept package exceeds the size limit')
+  if (size > limits.packageBytes) throw new PackageSizeError()
   const bytes = binaryInput
     ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
     : new Uint8Array(await input.arrayBuffer())
@@ -561,6 +572,65 @@ export async function snapshotRevision(
   return (await assetId(encoder.encode(canonical))).slice(7)
 }
 
+// The document digest always occupies the same number of UTF-8 bytes.
+const projectedDigest = `sha256:${'0'.repeat(64)}` as AssetId
+
+export function assertPackageFits(
+  name: string,
+  updateBytes: number,
+  assets: ReadonlyArray<AssetDescriptor>,
+) {
+  packageManifest(name, updateBytes, assets, [], projectedDigest, packageLimits)
+}
+
+function packageManifest(
+  name: string,
+  updateBytes: number,
+  assets: ReadonlyArray<AssetDescriptor>,
+  requiredFeatures: string[],
+  sha256: AssetId,
+  limits: PackageLimits,
+) {
+  if (assets.length + 2 > limits.entries || updateBytes > limits.documentBytes)
+    throw new PackageSizeError()
+  const manifest: Manifest = {
+    format: 'concept',
+    version: 2,
+    origin: 'Concept',
+    name,
+    document: {
+      path: 'document.yjs',
+      encoding: 'yjs-update-v1',
+      sha256,
+      byteLength: updateBytes,
+    },
+    assets: assets.map((descriptor) => ({
+      ...descriptor,
+      path: pathFor(descriptor.id),
+    })),
+    requiredFeatures,
+  }
+  const manifestBytes = encoder.encode(JSON.stringify(manifest))
+  const expanded =
+    updateBytes + assets.reduce((total, asset) => total + asset.byteLength, 0)
+  if (
+    manifestBytes.length > limits.manifestBytes ||
+    expanded + manifestBytes.length > limits.expandedBytes
+  )
+    throw new PackageSizeError()
+  const storedBytes =
+    expanded +
+    manifestBytes.length +
+    22 +
+    [
+      'manifest.json',
+      manifest.document.path,
+      ...manifest.assets.map((asset) => asset.path),
+    ].reduce((total, path) => total + 76 + 2 * encoder.encode(path).length, 0)
+  if (storedBytes > limits.packageBytes) throw new PackageSizeError()
+  return manifestBytes
+}
+
 export async function writePackage(
   snapshot: NormalizedSnapshot,
   options: PackageOptions = {},
@@ -573,82 +643,50 @@ export async function writePackage(
   const requiredFeatures = features(snapshot.requiredFeatures, limits)
   if (requiredFeatures.some((feature) => !supportedFeatures.has(feature)))
     fail('Unsupported required package feature')
-  if (snapshot.assets.length + 2 > limits.entries)
-    fail('Too many package entries')
   const required = collectReferences(update)
   const assets = snapshot.assets
     .map(({ descriptor, blob }) => ({ descriptor: { ...descriptor }, blob }))
     .sort((a, b) => compareIds(a.descriptor.id, b.descriptor.id))
-  const manifestAssets: Manifest['assets'] = []
+  const manifestBytes = packageManifest(
+    name,
+    update.length,
+    assets.map(({ descriptor }) => descriptor),
+    requiredFeatures,
+    await assetId(update),
+    limits,
+  )
+  const ids = new Set<AssetId>()
   const payloads: Record<string, Uint8Array> = Object.create(null) as Record<
     string,
     Uint8Array
   >
   payloads['document.yjs'] = update
-  let expanded = update.length
   for (const { descriptor, blob } of assets) {
     checkSignal(options.signal)
     if (
       !isAssetId(descriptor.id) ||
       !length(descriptor.byteLength, limits.assetBytes) ||
       descriptor.byteLength !== blob.size ||
-      manifestAssets.some((asset) => asset.id === descriptor.id)
+      ids.has(descriptor.id)
     )
       fail('Invalid or duplicate package asset')
-    expanded += blob.size
-    if (expanded > limits.expandedBytes || expanded > limits.packageBytes)
-      fail('Package exceeds expanded or stored size limit')
     const bytes = new Uint8Array(await blob.arrayBuffer())
     if (
       (await assetId(bytes)) !== descriptor.id ||
       normalizeAssetMediaType(bytes) !== descriptor.mediaType
     )
       fail('Asset descriptor does not match its bytes')
-    const path = pathFor(descriptor.id)
-    manifestAssets.push({ ...descriptor, path })
-    payloads[path] = bytes
+    ids.add(descriptor.id)
+    payloads[pathFor(descriptor.id)] = bytes
   }
-  const missing = [...required].filter(
-    (id) => !manifestAssets.some((asset) => asset.id === id),
-  )
+  const missing = [...required].filter((id) => !ids.has(id))
   if (missing.length) throw new IncompleteAssetsError(missing)
-  const manifest: Manifest = {
-    format: 'concept',
-    version: 2,
-    origin: 'Concept',
-    name,
-    document: {
-      path: 'document.yjs',
-      encoding: 'yjs-update-v1',
-      sha256: await assetId(update),
-      byteLength: update.length,
-    },
-    assets: manifestAssets,
-    requiredFeatures,
-  }
-  const manifestBytes = encoder.encode(JSON.stringify(manifest))
-  if (
-    manifestBytes.length > limits.manifestBytes ||
-    expanded + manifestBytes.length > limits.expandedBytes
-  )
-    fail('Manifest exceeds resource limits')
-  const storedBytes =
-    expanded +
-    manifestBytes.length +
-    22 +
-    ['manifest.json', ...Object.keys(payloads)].reduce(
-      (total, path) => total + 76 + 2 * encoder.encode(path).length,
-      0,
-    )
-  if (storedBytes > limits.packageBytes)
-    fail('Concept package exceeds the size limit')
   checkSignal(options.signal)
   // Stored entries keep already-compressed assets intact and bound writer CPU.
   const output = zipSync(
     { 'manifest.json': manifestBytes, ...payloads },
     { level: 0 },
   )
-  if (output.length > limits.packageBytes)
-    fail('Concept package exceeds the size limit')
+  if (output.length > limits.packageBytes) throw new PackageSizeError()
   return output
 }

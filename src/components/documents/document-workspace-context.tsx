@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 import { DocumentWorkspaceContext } from './document-workspace-store'
 import { documentHash } from '#/lib/documents/document-url'
 import { downloadConcept } from '#/lib/documents/concept-file'
+import { PackageSizeError } from '#/lib/documents/package'
 import { downloadExport, serializeExport } from '#/lib/documents/export'
 import {
   connectGoogleDrive,
@@ -265,15 +266,44 @@ function useWorkspaceState(id?: string) {
   }, [document])
 
   const downloadDocument = useCallback(async () => {
+    const doc = documentRef.current
+    if (!document || !doc) {
+      toast.error(
+        'Open a document and wait for it to load before downloading.',
+        { id: 'document-workspace-error' },
+      )
+      return
+    }
     try {
-      if (!document || !documentRef.current)
-        throw new Error(
-          'Open a document and wait for it to load before downloading.',
-        )
-      const source = { name: document.name, doc: documentRef.current }
       await documentSessions.get(document.id)?.recoverAssets()
-      await downloadConcept(source.name, source.doc)
+      await downloadConcept(document.name, doc)
     } catch (cause) {
+      if (cause instanceof PackageSizeError) {
+        toast.error('This document is too large to download.', {
+          id: 'document-workspace-error',
+          description:
+            'A compact copy omits unused assets and leaves the original unchanged.',
+          action: {
+            label: 'Download compact copy',
+            onClick: () => {
+              if (doc.isDestroyed || documentRef.current !== doc) {
+                toast.error('Reopen the document to download a compact copy.')
+                return
+              }
+              void downloadConcept(document.name, doc, 'compact').catch(
+                (error: unknown) => {
+                  toast.error(
+                    error instanceof Error
+                      ? error.message
+                      : 'Could not download a compact copy.',
+                  )
+                },
+              )
+            },
+          },
+        })
+        return
+      }
       toast.error(
         cause instanceof Error
           ? cause.message

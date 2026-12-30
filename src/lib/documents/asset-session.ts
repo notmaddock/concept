@@ -1,4 +1,6 @@
+import { encodeStateAsUpdate } from 'yjs'
 import type { Doc } from 'yjs'
+import { assertPackageFits } from './package'
 import type { AssetDescriptor, AssetId, AssetRepository } from './assets'
 import { documentAssets } from './working'
 
@@ -26,16 +28,13 @@ export interface InsertDocumentAssetOptions {
   isAlive?: () => boolean
 }
 
-export async function insertDocumentAsset({
-  doc,
-  blob,
-  insert,
-  canEdit,
-  flush,
-  requestSave,
-  signal,
-  isAlive = () => !doc.isDestroyed,
-}: InsertDocumentAssetOptions): Promise<AssetDescriptor> {
+type AdmissionOptions = Omit<InsertDocumentAssetOptions, 'blob' | 'insert'>
+
+async function admitAssets(
+  { doc, signal, isAlive = () => !doc.isDestroyed, canEdit }: AdmissionOptions,
+  blobs: ReadonlyArray<Blob>,
+  insert: (descriptors: ReadonlyArray<AssetDescriptor>) => void,
+) {
   const ensureEditable = () => {
     signal?.throwIfAborted()
     if (!isAlive()) throw new AssetInsertionError('closed')
@@ -44,15 +43,51 @@ export async function insertDocumentAsset({
   ensureEditable()
   const repository = documentAssets(doc)
   if (!repository) throw new AssetInsertionError('storage-unavailable')
-  const descriptor = await repository.put(blob, signal)
-  ensureEditable()
-  if (repository.closed || documentAssets(doc) !== repository)
+  const ensureSession = () => {
+    ensureEditable()
+    if (repository.closed || documentAssets(doc) !== repository)
+      throw new AssetInsertionError('closed')
+  }
+  if (!blobs.length) {
+    insert([])
+    return []
+  }
+  const descriptors = await repository.putMany(
+    blobs,
+    (inventory) => {
+      ensureSession()
+      const name =
+        doc.getMap<string>('metadata').get('name')?.trim() ||
+        'Untitled document'
+      // The editor writes image references and surrounding blocks after the bytes commit.
+      const referenceAllowance = 1024 * blobs.length
+      assertPackageFits(
+        name,
+        encodeStateAsUpdate(doc).byteLength + referenceAllowance,
+        inventory,
+      )
+    },
+    signal,
+  )
+  ensureSession()
+  // Let the editor binding own its Yjs transaction origin. An outer transaction
+  // masks that origin, so the binding mistakes its own update for a remote edit.
+  // A discrete editor update synchronizes all references before the flush below.
+  insert(descriptors)
+  return descriptors
+}
+
+export async function insertDocumentAsset(
+  options: InsertDocumentAssetOptions,
+): Promise<AssetDescriptor> {
+  const [descriptor] = await admitAssets(options, [options.blob], ([asset]) =>
+    options.insert(asset),
+  )
+  await options.flush()
+  options.signal?.throwIfAborted()
+  if (!(options.isAlive?.() ?? !options.doc.isDestroyed))
     throw new AssetInsertionError('closed')
-  insert(descriptor)
-  await flush()
-  signal?.throwIfAborted()
-  if (!isAlive()) throw new AssetInsertionError('closed')
-  requestSave()
+  options.requestSave()
   return descriptor
 }
 
@@ -64,38 +99,14 @@ export type AssetInsertionOutcome =
       error: unknown
     }
 
-export async function insertDocumentAssets({
-  doc,
-  blobs,
-  insert,
-  canEdit,
-  flush,
-  requestSave,
-  signal,
-  isAlive = () => !doc.isDestroyed,
-}: Omit<InsertDocumentAssetOptions, 'blob' | 'insert'> & {
-  blobs: ReadonlyArray<Blob>
-  insert: (descriptors: ReadonlyArray<AssetDescriptor>) => void
-}): Promise<AssetInsertionOutcome> {
-  const ensureEditable = () => {
-    signal?.throwIfAborted()
-    if (!isAlive()) throw new AssetInsertionError('closed')
-    if (!canEdit()) throw new AssetInsertionError('read-only')
-  }
-  ensureEditable()
-  const repository = documentAssets(doc)
-  if (!repository) throw new AssetInsertionError('storage-unavailable')
-  const descriptors: AssetDescriptor[] = []
-  for (const blob of blobs) {
-    descriptors.push(await repository.put(blob, signal))
-    ensureEditable()
-  }
-  if (repository.closed || documentAssets(doc) !== repository)
-    throw new AssetInsertionError('closed')
-  // Let the editor binding own its Yjs transaction origin. An outer transaction
-  // masks that origin, so the binding mistakes its own update for a remote edit.
-  // A discrete editor update synchronizes all references before the flush below.
-  insert(descriptors)
+export async function insertDocumentAssets(
+  options: AdmissionOptions & {
+    blobs: ReadonlyArray<Blob>
+    insert: (descriptors: ReadonlyArray<AssetDescriptor>) => void
+  },
+): Promise<AssetInsertionOutcome> {
+  const { blobs, insert, flush, requestSave } = options
+  const descriptors = await admitAssets(options, blobs, insert)
   try {
     await flush()
     requestSave()

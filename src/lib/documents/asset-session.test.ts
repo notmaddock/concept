@@ -1,19 +1,24 @@
 import 'fake-indexeddb/auto'
 import { Blob as NodeBlob } from 'node:buffer'
 import { IDBFactory } from 'fake-indexeddb'
-import { Doc } from 'yjs'
+import { Doc, encodeStateAsUpdate, UndoManager, XmlText } from 'yjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TestBroadcastChannel } from '#/test/broadcast-channel'
-import { attachDocumentAssets } from './working'
+import { attachDocumentAssets, captureSnapshot } from './working'
+import { packageLimits } from './limits'
+import { PackageSizeError, readPackage, writePackage } from './package'
+import { collectReferences } from './references'
 import { describeAsset, openAssetRepository } from './assets'
 import type { AssetRepository } from './assets'
 import {
   createAssetObjectUrl,
   createDocumentAssetResolver,
   insertDocumentAsset,
+  insertDocumentAssets,
 } from './asset-session'
 import type { DocumentAssetResolver } from './asset-session'
 
+const defaultBytes = packageLimits.packageBytes
 let doc: Doc
 let repository: AssetRepository
 let resolver: DocumentAssetResolver | undefined
@@ -28,6 +33,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  packageLimits.packageBytes = defaultBytes
   resolver?.close()
   resolver = undefined
   repository.close()
@@ -251,7 +257,6 @@ it('rejects insertion into a replaced repository session after the original dura
 })
 
 it('stores a complete batch before its one commit and reports post-commit durability failure', async () => {
-  const { insertDocumentAssets } = await import('./asset-session')
   const committed: string[] = []
   const save = vi.fn()
   const outcome = await insertDocumentAssets({
@@ -277,23 +282,120 @@ it('stores a complete batch before its one commit and reports post-commit durabi
 })
 
 it('leaves the document unchanged when storing a later batch member fails', async () => {
-  const { insertDocumentAssets } = await import('./asset-session')
-  const originalPut = repository.put.bind(repository)
-  let count = 0
-  vi.spyOn(repository, 'put').mockImplementation((blob, signal) => {
-    if (++count === 2) return Promise.reject(new Error('quota'))
-    return originalPut(blob, signal)
-  })
+  const unreadable = new Blob(['two'])
+  vi.spyOn(unreadable, 'arrayBuffer').mockRejectedValue(new Error('quota'))
   const insert = vi.fn()
   await expect(
     insertDocumentAssets({
       doc,
-      blobs: [new Blob(['one']), new Blob(['two'])],
+      blobs: [new Blob(['one']), unreadable],
       canEdit: () => true,
       insert,
       flush: async () => {},
       requestSave: vi.fn(),
     }),
   ).rejects.toThrow('quota')
+  expect(await repository.list()).toEqual([])
   expect(insert).not.toHaveBeenCalled()
+})
+
+it(
+  'rejects a second 54 MiB batch before storing any bytes and still exports the first batch',
+  { timeout: 60000 },
+  async () => {
+    doc.get('root', XmlText).insert(0, 'Images')
+    const padding = new Blob([new Uint8Array(18 * 1024 * 1024 - 1)])
+    const batch = (ids: string[]) => ids.map((id) => new Blob([id, padding]))
+    const options = insertionOptions()
+    options.insert.mockImplementation(() =>
+      doc.get('root', XmlText).insert(0, 'batch'),
+    )
+    await insertDocumentAssets({ ...options, blobs: batch(['1', '2', '3']) })
+    const retained = await repository.list()
+    const update = encodeStateAsUpdate(doc)
+    expect(retained).toHaveLength(3)
+    const notify = vi.fn()
+    repository.subscribe(notify)
+    await expect(
+      insertDocumentAssets({ ...options, blobs: batch(['4', '5', '6']) }),
+    ).rejects.toBeInstanceOf(PackageSizeError)
+    expect(options.insert).toHaveBeenCalledOnce()
+    expect(options.requestSave).toHaveBeenCalledOnce()
+    expect(notify).not.toHaveBeenCalled()
+    expect(await repository.list()).toEqual(retained)
+    expect(encodeStateAsUpdate(doc)).toEqual(update)
+    const bytes = await writePackage(await captureSnapshot('Images', doc))
+    expect(bytes.length).toBeGreaterThan(54 * 1024 * 1024)
+    expect(bytes.length).toBeLessThanOrEqual(packageLimits.packageBytes)
+  },
+)
+
+it('counts unique bytes across and within batches while returning every reference in order', async () => {
+  packageLimits.packageBytes = 16_000
+  const a = new Blob(['a'.repeat(5000)])
+  const b = new Blob(['b'.repeat(5000)])
+  const first = await insertDocumentAsset({ ...insertionOptions(), blob: a })
+  const second = await describeAsset(b)
+  const options = insertionOptions()
+  await insertDocumentAssets({ ...options, blobs: [b, a, b, a] })
+  expect(options.insert).toHaveBeenCalledWith([second, first, second, first])
+  expect(await repository.list()).toHaveLength(2)
+})
+
+it('serializes competing admissions against the retained inventory', async () => {
+  packageLimits.packageBytes = 10_000
+  const results = await Promise.allSettled(
+    ['a', 'b'].map((value) =>
+      insertDocumentAsset({
+        ...insertionOptions(),
+        blob: new Blob([value.repeat(6000)]),
+      }),
+    ),
+  )
+  expect(results.map((result) => result.status).sort()).toEqual([
+    'fulfilled',
+    'rejected',
+  ])
+  expect(await repository.list()).toHaveLength(1)
+})
+
+it('keeps replacement and undo assets in the original while compact copies only include current references', async () => {
+  const image = new XmlText()
+  image.setAttribute('__type', 'image')
+  image.setAttribute('__imageVersion', 1)
+  const root = doc.get('root', XmlText)
+  root.insertEmbed(0, image)
+  const replace = (value: string) =>
+    insertDocumentAsset({
+      ...insertionOptions(),
+      blob: new Blob([value.repeat(5000)]),
+      insert: ({ id }) =>
+        image.setAttribute('__source', {
+          assetId: id,
+          intrinsicWidth: 10,
+          intrinsicHeight: 10,
+        }),
+    })
+  const first = await replace('a')
+  const undo = new UndoManager(root)
+  const second = await replace('b')
+  expect((await captureSnapshot('Test', doc)).assets).toHaveLength(2)
+  packageLimits.packageBytes = 8500
+  await expect(replace('c')).rejects.toBeInstanceOf(PackageSizeError)
+  await expect(
+    writePackage(await captureSnapshot('Test', doc)),
+  ).rejects.toBeInstanceOf(PackageSizeError)
+  const compact = await readPackage(
+    await writePackage(await captureSnapshot('Test', doc, 'referenced')),
+  )
+  expect(compact).toMatchObject({
+    kind: 'complete',
+    snapshot: { assets: [{ descriptor: second }] },
+  })
+  undo.undo()
+  expect([...collectReferences(encodeStateAsUpdate(doc))]).toEqual([first.id])
+  expect(await repository.get(first.id)).toBeDefined()
+  expect(await repository.get(second.id)).toBeDefined()
+  expect(await repository.list()).toHaveLength(2)
+  undo.destroy()
 })
