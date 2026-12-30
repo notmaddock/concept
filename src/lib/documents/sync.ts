@@ -345,7 +345,9 @@ export class DocumentSync {
             this.publish('local')
           }
         })
-        .catch((error: unknown) => this.fail(error))
+        .catch((error: unknown) => {
+          if (version === this.version) this.fail(error)
+        })
       return
     }
     const nextName = documentName(this.doc, this.info.name)
@@ -473,6 +475,7 @@ export class DocumentSync {
   }
 
   private check = () => {
+    if (!this.info.drive) return
     void this.sync(true)
   }
 
@@ -564,10 +567,11 @@ export class DocumentSync {
 
   sync(checkRemote = false): Promise<void> {
     if (this.running) {
-      if (checkRemote) this.reconcileAgain = true
+      if (checkRemote && this.info.drive) this.reconcileAgain = true
       return this.running
     }
-    if (this.stopped || (!this.dirty && !checkRemote)) return Promise.resolve()
+    if (this.stopped || (!this.dirty && (!checkRemote || !this.info.drive)))
+      return Promise.resolve()
     clearTimeout(this.idle)
     clearTimeout(this.deadline)
     this.deadline = undefined
@@ -591,13 +595,14 @@ export class DocumentSync {
 
   private async run(checkRemote: boolean) {
     if (!this.info.drive) {
-      if (!this.dirty) {
-        this.publish('local')
-        return
-      }
       const version = this.version
       this.publish('saving')
-      await this.persistence.flush?.()
+      try {
+        await this.persistence.flush?.()
+      } catch (error) {
+        if (version === this.version) throw error
+        return
+      }
       if (this.isStopped()) return
       if (version === this.version) {
         this.dirty = false
@@ -791,7 +796,7 @@ export class DocumentSync {
   }
 
   requestUrgentSave() {
-    if (this.stopped || this.isReadOnly) return
+    if (this.stopped || this.isReadOnly || !this.info.drive) return
     this.dirty = true
     if (this.running) this.urgent = true
     else void this.sync()
