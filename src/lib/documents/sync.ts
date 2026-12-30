@@ -98,6 +98,13 @@ export function clearSaveStatus(id: string) {
   if (statuses.delete(id)) saveStatusListeners.notify()
 }
 
+const revisionMetadataRequests = new Set<string>()
+export function setRevisionMetadataRequested(id: string, requested: boolean) {
+  if (requested) revisionMetadataRequests.add(id)
+  else revisionMetadataRequests.delete(id)
+  documentSessions.get(id)?.setRevisionMetadataRequested(requested)
+}
+
 export function documentName(doc: Doc, fallback: string) {
   const name = doc.getMap<string>('metadata').get('name')
   return name?.trim() || fallback
@@ -124,6 +131,7 @@ export class DocumentSync {
   private retryCount = 0
   private sizeBlocked = false
   private metadataVersion = 0
+  private revisionMetadataRequested = false
   private unsubscribePublication?: () => void
   private unsubscribeRealtime?: () => void
   private unsubscribeAssets?: () => void
@@ -200,12 +208,17 @@ export class DocumentSync {
 
   private publish(phase: SaveStatus['phase'], error?: string) {
     if (this.isStopped()) return
-    const status = {
+    const requested = !this.background && this.revisionMetadataRequested
+    const status: SaveStatus = {
       ...this.saveStatus,
       phase,
       error,
       etag: this.etag,
       readOnly: this.isReadOnly,
+    }
+    if (!requested) {
+      status.revision = undefined
+      status.size = undefined
     }
     this.setStatus(status)
     if (
@@ -215,23 +228,55 @@ export class DocumentSync {
       phase === 'reconciling'
     )
       return
+    if (!requested) return
+    void this.refreshRevisionMetadata()
+  }
+
+  setRevisionMetadataRequested(requested: boolean) {
+    if (this.background) return
+    if (this.revisionMetadataRequested === requested) return
+    this.revisionMetadataRequested = requested
+    ++this.metadataVersion
+    if (requested) {
+      void this.refreshRevisionMetadata()
+    } else if (
+      this.saveStatus.revision !== undefined ||
+      this.saveStatus.size !== undefined
+    ) {
+      this.setStatus({
+        ...this.saveStatus,
+        revision: undefined,
+        size: undefined,
+      })
+    }
+  }
+
+  private refreshRevisionMetadata() {
+    if (this.background || this.isStopped()) return
+    const phase = this.saveStatus.phase
+    if (
+      phase === 'loading' ||
+      phase === 'saving' ||
+      phase === 'pending' ||
+      phase === 'reconciling'
+    )
+      return
     const version = ++this.metadataVersion
-    const content = this.content()
-    void content
+    return this.content()
       .then(async (snapshot) => ({
+        snapshot,
         revision: await snapshotRevision(snapshot),
-        size:
-          snapshot.update.byteLength +
-          snapshot.assets.reduce(
-            (size, asset) => size + asset.descriptor.byteLength,
-            0,
-          ),
       }))
-      .then(({ revision, size }) => {
+      .then(({ snapshot, revision }) => {
         if (this.stopped || version !== this.metadataVersion) return
         this.setStatus({
           ...this.saveStatus,
-          size,
+          size:
+            snapshot.update.byteLength +
+            snapshot.assets.reduce(
+              (size, asset) => size + asset.descriptor.byteLength,
+              0,
+            ),
           revision,
         })
       })
@@ -325,11 +370,17 @@ export class DocumentSync {
     } else if (this.dirty && !this.isReadOnly) this.schedule()
     window.addEventListener('focus', this.check)
     window.addEventListener('online', this.check)
-    if (!this.background) documentSessions.set(this.info.id, this)
+    if (!this.background) {
+      documentSessions.set(this.info.id, this)
+      this.setRevisionMetadataRequested(
+        revisionMetadataRequests.has(this.info.id),
+      )
+    }
   }
 
   private changed = () => {
     ++this.version
+    ++this.metadataVersion
     this.sizeBlocked = false
     if (this.isReadOnly) {
       this.runMissingCheckNow()

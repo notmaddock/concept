@@ -53,6 +53,7 @@ export function DocumentSaveStatus({
   onSaveToDrive,
   onOfflineChange,
   onOpenContainingFolder,
+  onOpenChange,
   onDownload,
 }: {
   status: SaveStatus
@@ -62,6 +63,7 @@ export function DocumentSaveStatus({
   onSaveToDrive?: () => void
   onOfflineChange?: (value: boolean) => void
   onOpenContainingFolder?: () => void
+  onOpenChange?: (open: boolean) => void
   onDownload?: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -71,6 +73,10 @@ export function DocumentSaveStatus({
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [open])
+  useEffect(() => {
+    if (!open) return
+    return () => onOpenChange?.(false)
+  }, [open, onOpenChange])
 
   const localSave = !provider && status.phase === 'saving'
   const working =
@@ -107,7 +113,13 @@ export function DocumentSaveStatus({
   ]
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        onOpenChange?.(next)
+      }}
+    >
       <PopoverTrigger
         render={
           <Button

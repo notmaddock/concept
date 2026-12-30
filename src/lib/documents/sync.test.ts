@@ -10,6 +10,7 @@ import {
   snapshotRevision,
   writePackage,
 } from './package'
+import type * as PackageModule from './package'
 import { attachDocumentAssets, captureRevisionSnapshot } from './working'
 import { describeAsset } from './assets'
 import type { AssetRecord, AssetRepository } from './assets'
@@ -23,7 +24,12 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { serializeConcept } from './serialization'
-import { DocumentSync, documentSessions, getSaveStatus } from './sync'
+import {
+  DocumentSync,
+  documentSessions,
+  getSaveStatus,
+  setRevisionMetadataRequested,
+} from './sync'
 import { setLiveCollaborationEnabled } from './realtime/preferences'
 import type { RealtimeProvider, RealtimeState } from './realtime/realtime'
 import {
@@ -35,6 +41,11 @@ import {
 import type { DocumentInfo } from './storage'
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
+
+vi.mock('./package', async (importOriginal) => {
+  const actual = await importOriginal<typeof PackageModule>()
+  return { ...actual, snapshotRevision: vi.fn(actual.snapshotRevision) }
+})
 
 vi.mock('./drive/api', () => ({
   DriveError: class extends Error {
@@ -228,6 +239,7 @@ beforeEach(() => {
 afterEach(async () => {
   setLiveCollaborationEnabled(true)
   await session.stop()
+  setRevisionMetadataRequested(info.id, false)
   unsubscribeAssets()
   unregisterCollector()
   packageLimits.packageBytes = defaultBytes
@@ -988,6 +1000,174 @@ it('leaves explicit recovery failures to the calling action to report once', asy
   expect(toast.error).not.toHaveBeenCalled()
   expect(write).not.toHaveBeenCalled()
   expect(info.drive?.dirty).toBe(true)
+})
+
+it('defers revision hashing for local flushes while the status popover is closed', async () => {
+  info.drive = undefined
+  await start()
+  const hashing = vi.mocked(snapshotRevision)
+  hashing.mockClear()
+  flush.mockClear()
+  for (let edit = 0; edit < 3; edit++) {
+    local.getText('root').insert(0, `${edit}`)
+    await vi.advanceTimersByTimeAsync(1)
+  }
+  expect(flush).toHaveBeenCalledTimes(3)
+  expect(getSaveStatus(info.id).phase).toBe('local')
+  expect(hashing).not.toHaveBeenCalled()
+  expect(getSaveStatus(info.id).revision).toBeUndefined()
+})
+
+it('computes the latest revision on demand when revision metadata is requested', async () => {
+  info.drive = undefined
+  await start()
+  const hashing = vi.mocked(snapshotRevision)
+  hashing.mockClear()
+  const asset = await assetRecord('display-only bytes')
+  records.set(asset.descriptor.id, asset)
+  referenceAsset(asset)
+  local.getText('root').insert(0, 'edit ')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(hashing).not.toHaveBeenCalled()
+  expect(getSaveStatus(info.id).revision).toBeUndefined()
+
+  setRevisionMetadataRequested(info.id, true)
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  const expected = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await hashing(expected))
+  expect(getSaveStatus(info.id).size).toBe(
+    expected.update.byteLength +
+      expected.assets.reduce(
+        (size, record) => size + record.descriptor.byteLength,
+        0,
+      ),
+  )
+
+  const before = getSaveStatus(info.id).revision
+  local.getText('root').insert(0, 'more ')
+  await vi.advanceTimersByTimeAsync(1)
+  await vi.waitFor(() =>
+    expect(getSaveStatus(info.id).revision).not.toBe(before),
+  )
+  const latest = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await hashing(latest))
+
+  setRevisionMetadataRequested(info.id, false)
+  expect(getSaveStatus(info.id).revision).toBeUndefined()
+  expect(getSaveStatus(info.id).size).toBeUndefined()
+  hashing.mockClear()
+  local.getText('root').insert(0, 'closed ')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(hashing).not.toHaveBeenCalled()
+  expect(getSaveStatus(info.id).revision).toBeUndefined()
+  expect(getSaveStatus(info.id).size).toBeUndefined()
+
+  setRevisionMetadataRequested(info.id, true)
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  const reopened = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await hashing(reopened))
+})
+
+it('picks up a revision metadata request that arrives before the session registers', async () => {
+  info.drive = undefined
+  setRevisionMetadataRequested(info.id, true)
+  await start()
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  const expected = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await snapshotRevision(expected))
+})
+
+it('keeps the revision metadata request across a session restart', async () => {
+  info.drive = undefined
+  setRevisionMetadataRequested(info.id, true)
+  await start()
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  await session.stop()
+  expect(getSaveStatus(info.id)).toEqual({ phase: 'loading' })
+  session = new DocumentSync(info, local, {
+    whenSynced: Promise.resolve(),
+    flush,
+    destroy: async () => {},
+  })
+  await session.start()
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  const expected = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await snapshotRevision(expected))
+})
+
+it('never computes display revision metadata for background sessions', async () => {
+  info.drive = undefined
+  session = new DocumentSync(
+    info,
+    local,
+    { whenSynced: Promise.resolve(), flush, destroy: async () => {} },
+    undefined,
+    true,
+  )
+  const hashing = vi.mocked(snapshotRevision)
+  hashing.mockClear()
+  session.setRevisionMetadataRequested(true)
+  await session.start()
+  local.getText('root').insert(0, 'background ')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(getSaveStatus(info.id).phase).toBe('loading')
+  expect(hashing).not.toHaveBeenCalled()
+})
+
+it('skips revision metadata refresh during transient save phases', async () => {
+  info.drive = undefined
+  await start()
+  const hashing = vi.mocked(snapshotRevision)
+  hashing.mockClear()
+  const finishing = deferred<void>()
+  const entered = deferred<void>()
+  flush.mockImplementationOnce(() => {
+    entered.resolve()
+    return finishing.promise
+  })
+  local.getText('root').insert(0, 'slow ')
+  await entered.promise
+  expect(getSaveStatus(info.id).phase).toBe('saving')
+  setRevisionMetadataRequested(info.id, true)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(hashing).not.toHaveBeenCalled()
+  finishing.resolve()
+  await vi.advanceTimersByTimeAsync(1)
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  expect(hashing).toHaveBeenCalled()
+  const expected = await captureRevisionSnapshot('Test', local)
+  expect(getSaveStatus(info.id).revision).toBe(await hashing(expected))
+})
+
+it('keeps Drive revision comparisons intact while display metadata stays deferred', async () => {
+  await start()
+  const hashing = vi.mocked(snapshotRevision)
+  hashing.mockClear()
+  local.getMap('settings').set('drive-edit', true)
+  await vi.advanceTimersByTimeAsync(2999)
+  expect(write).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  await session.sync()
+  expect(write).toHaveBeenCalledOnce()
+  expect(getSaveStatus(info.id).phase).toBe('synced')
+  expect(hashing).toHaveBeenCalled()
+  expect(getSaveStatus(info.id).revision).toBeUndefined()
+  expect(info.drive?.savedRevision).toBeDefined()
+
+  setRevisionMetadataRequested(info.id, true)
+  await vi.waitFor(() => expect(getSaveStatus(info.id).revision).toBeDefined())
+  expect(getSaveStatus(info.id).revision).toBe(info.drive?.savedRevision)
+  expect(getSaveStatus(info.id).revision).toBe(
+    await hashing(await captureRevisionSnapshot('Test', local)),
+  )
+
+  metadata.mockClear()
+  metadata.mockResolvedValue(version('"saved"'))
+  await session.sync(true)
+  expect(metadata).toHaveBeenCalledOnce()
+  expect(write).toHaveBeenCalledOnce()
+  expect(getSaveStatus(info.id).phase).toBe('synced')
+  expect(getSaveStatus(info.id).revision).toBe(info.drive?.savedRevision)
 })
 
 it.each([false, true])(

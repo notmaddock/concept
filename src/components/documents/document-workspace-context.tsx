@@ -33,6 +33,7 @@ import { localDocumentStorage } from '#/lib/documents/storage'
 import {
   documentSessions,
   getSaveStatus,
+  setRevisionMetadataRequested,
   subscribeSaveStatus,
 } from '#/lib/documents/sync'
 import type { ReactNode } from 'react'
@@ -444,6 +445,21 @@ function useWorkspaceState(id?: string) {
     void documentSessions.get(document?.id ?? '')?.sync(true)
   }, [document?.id])
 
+  const [revisionMetadataOpen, setRevisionMetadataOpen] = useState(false)
+  const requestRevisionMetadata = useCallback((open: boolean) => {
+    setRevisionMetadataOpen(open)
+  }, [])
+  useEffect(() => {
+    if (!document?.id) {
+      setRevisionMetadataOpen(false)
+      return
+    }
+    setRevisionMetadataRequested(document.id, revisionMetadataOpen)
+    return () => {
+      setRevisionMetadataRequested(document.id, false)
+    }
+  }, [document?.id, revisionMetadataOpen])
+
   const setOfflineAvailable = useCallback(
     (value: boolean) => {
       if (!document?.id) return
@@ -528,6 +544,7 @@ function useWorkspaceState(id?: string) {
       copyToCloud,
       driveAvailable,
       syncNow,
+      requestRevisionMetadata,
       setOfflineAvailable,
       enabled: Boolean(document),
       documentRef,
@@ -582,6 +599,7 @@ function useWorkspaceState(id?: string) {
       copyToCloud,
       driveAvailable,
       syncNow,
+      requestRevisionMetadata,
       setOfflineAvailable,
       detailsOpen,
       showDetails,

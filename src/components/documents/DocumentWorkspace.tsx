@@ -111,6 +111,7 @@ function DocumentWorkspaceContent({ id }: { id?: string }) {
     disconnectDrive,
     saveToDrive,
     syncNow,
+    requestRevisionMetadata,
     setOfflineAvailable,
     connectionRevision,
     openGoogleDrivePicker,
@@ -233,6 +234,7 @@ function DocumentWorkspaceContent({ id }: { id?: string }) {
                       : undefined
                   }
                   onRetry={syncNow}
+                  onOpenChange={requestRevisionMetadata}
                   onDownload={document.drive ? undefined : downloadDocument}
                   onConnect={() => {
                     void connectDrive()
