@@ -1,3 +1,4 @@
+import { matchesDriveAccount } from '../drive/account'
 import { withDocumentLock } from '../lifecycle-lock'
 import { publishDocumentChange, subscribeToLibrary } from '../library-channel'
 import type { IndexeddbPersistence } from 'y-indexeddb'
@@ -65,6 +66,7 @@ async function query<T>(
 
 type LocalSession = Required<DocumentPersistence> & {
   contentLock: Promise<void>
+  readonly closing: Promise<void> | undefined
 }
 
 const activeSessions = new Map<string, Set<LocalSession>>()
@@ -84,24 +86,21 @@ async function removeDocumentContent(id: string) {
   })
 }
 
-async function removeStoredDocument(id: string) {
-  await removeDocumentContent(id)
+async function removeDocumentRegistration(id: string) {
   await deleteDocumentAssets(id, { alreadyLocked: true })
   await query('readwrite', (store) => store.delete(id))
   publishDocumentChange({ type: 'delete', id })
 }
 
 async function preserveDriveDocument(id: string, accountId?: string) {
-  await patchDocument(id, (current) => ({
-    ...current,
-    drive: current.drive
-      ? {
-          ...current.drive,
-          dirty: true,
-          accountId: current.drive.accountId ?? accountId,
-        }
-      : undefined,
-  }))
+  await patchDocument(id, (current) => {
+    const { drive } = current
+    if (!drive || !matchesDriveAccount(current, accountId)) return current
+    return {
+      ...current,
+      drive: { ...drive, dirty: true, accountId: drive.accountId ?? accountId },
+    }
+  })
 }
 
 async function evictDriveContent(
@@ -114,7 +113,7 @@ async function evictDriveContent(
       if (!document?.drive || document.importing) return
       const { drive } = document
       if (disconnect) {
-        if (drive.accountId && drive.accountId !== disconnect.accountId) return
+        if (!matchesDriveAccount(document, disconnect.accountId)) return
       } else if (drive.offlineAvailable || drive.dirty) return
 
       if (drive.dirty || !lock || activeSessions.get(id)?.size) {
@@ -124,22 +123,20 @@ async function evictDriveContent(
       const checkpoint = await inspectCheckpoint(document).catch(
         () => 'unverified',
       )
-      // A listing can register a file without ever caching its contents.
-      if (
-        checkpoint === 'missing' &&
-        !drive.offlineAvailable &&
-        !drive.savedRevision
-      )
+      // A listing may never have been opened, or normal eviction already
+      // removed the verified checkpoint while retaining its metadata.
+      if (checkpoint === 'missing' && !disconnect) return
+      const removable =
+        checkpoint === 'clean' ||
+        checkpoint === 'missing' ||
+        (!disconnect && checkpoint === 'empty')
+      // A same-tab open can queue while the checkpoint is being read.
+      if (removable && !activeSessions.get(id)?.size) {
+        if (checkpoint !== 'missing') await removeDocumentContent(id)
+        if (disconnect) await removeDocumentRegistration(id)
         return
-      if (checkpoint === 'clean' || (!disconnect && checkpoint === 'empty')) {
-        // A same-tab open can queue while the checkpoint is being read.
-        if (!activeSessions.get(id)?.size) {
-          if (disconnect) await removeStoredDocument(id)
-          else await removeDocumentContent(id)
-          return
-        }
-        if (!disconnect) return
       }
+      if (removable && !disconnect) return
       await preserveDriveDocument(id, disconnect?.accountId)
     }
     if (typeof navigator === 'undefined' || !('locks' in navigator)) {
@@ -228,9 +225,28 @@ function openDocument(id: string, doc: Doc): DocumentPersistence {
   const session: LocalSession = {
     whenSynced,
     contentLock: contentLockReleased.catch(() => {}),
+    get closing() {
+      return closing
+    },
     async flush() {
-      await whenSynced
-      await assets.flush()
+      const currentClosing = () => closing
+      if (currentClosing()) return currentClosing()
+      try {
+        await whenSynced
+        if (currentClosing()) return currentClosing()
+        await assets.flush()
+      } catch (error) {
+        const pendingClose = currentClosing()
+        if (
+          pendingClose &&
+          error instanceof Error &&
+          (error.message === 'Document closed' ||
+            error.message === 'Asset repository closed')
+        )
+          return pendingClose
+        throw error
+      }
+      if (currentClosing()) return currentClosing()
       const db = persistence?.db
       if (!db) throw new Error('Local storage is unavailable.')
       await new Promise<void>((resolve, reject) => {
@@ -320,6 +336,7 @@ export const localDocumentStorage: DocumentStorage & {
   clearContent: (id: string) => Promise<void>
   flushDriveDocument: (id: string, accountId: string) => Promise<void>
   clearDriveCopy: (id: string, accountId: string) => Promise<void>
+  retainDriveCopy: (id: string, accountId: string) => Promise<void>
 } = {
   async createStaged() {
     const document: DocumentInfo = {
@@ -344,15 +361,19 @@ export const localDocumentStorage: DocumentStorage & {
     // Flush outside the lifecycle lock: pending asset writes acquire it too.
     const sessions = [...(activeSessions.get(id) ?? [])]
     try {
-      await Promise.all(sessions.map((session) => session.flush()))
+      await Promise.all(
+        sessions.map((session) => session.closing ?? session.flush()),
+      )
     } catch {
-      await withDocumentLock(id, () => preserveDriveDocument(id, accountId))
+      await localDocumentStorage.retainDriveCopy(id, accountId)
       throw new Error(
         'Could not save changes locally. Keep this tab open and try disconnecting again.',
       )
     }
   },
   clearDriveCopy: (id, accountId) => evictDriveContent(id, { accountId }),
+  retainDriveCopy: (id, accountId) =>
+    withDocumentLock(id, () => preserveDriveDocument(id, accountId)),
   subscribe: subscribeToLibrary,
   async list() {
     const documents = await query<Array<DocumentInfo>>('readonly', (store) =>
@@ -391,7 +412,8 @@ export const localDocumentStorage: DocumentStorage & {
       await Promise.all(
         [...(activeSessions.get(id) ?? [])].map((session) => session.destroy()),
       )
-      await removeStoredDocument(id)
+      await removeDocumentContent(id)
+      await removeDocumentRegistration(id)
     })
   },
   open: openDocument,

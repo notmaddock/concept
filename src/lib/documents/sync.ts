@@ -15,6 +15,7 @@ import { assetRetryPolicy } from './limits'
 import { collectReferences } from './references'
 import { readConcept, decodeUpdate, parseConcept } from './concept-file'
 
+import { assertDriveAccount } from './drive/account'
 import { localDocumentStorage } from './storage'
 import type { DocumentInfo, DocumentPersistence } from './storage'
 import {
@@ -22,6 +23,7 @@ import {
   getGoogleDriveAccountId,
   isGoogleDriveAuthError,
   isGoogleDriveConnected,
+  prepareGoogleDriveAuth,
   subscribeGoogleDriveAuth,
 } from './drive/auth'
 import {
@@ -237,6 +239,11 @@ export class DocumentSync {
 
   async start() {
     if (this.info.drive) {
+      if (this.info.drive.accountId && !getGoogleDriveAccountId()) {
+        await prepareGoogleDriveAuth().catch(() => {})
+        if (this.isStopped()) return
+      }
+      assertDriveAccount(this.info, getGoogleDriveAccountId())
       const hasCachedContent =
         this.doc.share.has('root') &&
         encodeStateAsUpdate(this.doc).byteLength > 2

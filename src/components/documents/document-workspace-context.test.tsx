@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   refresh: vi.fn<() => Promise<Set<string>>>(),
   prepareAuth: vi.fn(async () => {}),
-  disconnect: vi.fn(async () => {}),
+  disconnect: vi.fn(async () => ({ cleanupFailed: false })),
   navigate: vi.fn(async () => {}),
   openPicker: vi.fn(),
   storageGet: vi.fn(async (_id?: string) => undefined),
@@ -149,6 +149,7 @@ it('hides non-offline, non-dirty Drive documents when disconnected and delegates
   mocks.disconnect.mockImplementation(async () => {
     mocks.connected = false
     for (const listener of mocks.listeners) listener()
+    return { cleanupFailed: false }
   })
   mocks.documents = [
     { id: 'local-1', name: 'Local Doc', updatedAt: 1 },
@@ -216,6 +217,47 @@ it('hides non-offline, non-dirty Drive documents when disconnected and delegates
   })
   expect(mocks.disconnect).toHaveBeenCalledOnce()
   expect(mocks.navigate).toHaveBeenCalledWith({ to: '/' })
+})
+
+it('unmounts the signed-out editor and finishes navigation even when cleanup fails', async () => {
+  const report = vi.spyOn(toast, 'error').mockImplementation(() => '')
+  mocks.document = {
+    id: 'Gopen',
+    name: 'Current',
+    updatedAt: 1,
+    drive: { fileId: 'open', offlineAvailable: true },
+  }
+  mocks.documents = [mocks.document]
+  const cleanup = Promise.withResolvers<{ cleanupFailed: boolean }>()
+  mocks.disconnect.mockImplementationOnce(async () => {
+    mocks.connected = false
+    for (const listener of mocks.listeners) listener()
+    return cleanup.promise
+  })
+  function Harness() {
+    workspace = useDocumentWorkspace()
+    return null
+  }
+  await act(async () => {
+    root.render(
+      <DocumentWorkspaceProvider id="Gopen">
+        <Harness />
+      </DocumentWorkspaceProvider>,
+    )
+  })
+  expect(workspace.document).toBeDefined()
+  await act(async () => workspace.disconnectDrive())
+  expect(workspace.document).toBeUndefined()
+  expect(workspace.driveLoading).toBe(true)
+  await act(async () => cleanup.resolve({ cleanupFailed: true }))
+  expect(workspace.driveConnected).toBe(false)
+  expect(workspace.driveLoading).toBe(false)
+  expect(mocks.navigate).toHaveBeenCalledWith({ to: '/' })
+  expect(report).toHaveBeenCalledOnce()
+  expect(report).toHaveBeenCalledWith(
+    expect.stringContaining('some offline copies'),
+    expect.anything(),
+  )
 })
 
 it('hides recovery copies belonging to a different connected account', async () => {

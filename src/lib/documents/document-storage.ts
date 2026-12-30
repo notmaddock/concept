@@ -19,12 +19,18 @@ import { assertDriveAccount, matchesDriveAccount } from './drive/account'
 import { disconnectGoogleDrive, getGoogleDriveAccountId } from './drive/auth'
 import { createRealtimeProvider } from './realtime/factory'
 
+const driveEditors = new Map<string, Set<DocumentPersistence>>()
+
 export async function disconnectDriveDocuments() {
   const accountId = getGoogleDriveAccountId()
   if (!accountId)
     throw new Error('Reconnect Google Drive to verify the current account.')
   const documents = (await localDocumentStorage.list()).filter(
     (document) => document.drive && matchesDriveAccount(document, accountId),
+  )
+  // Only close editors included in the flush. A later open must keep its lock.
+  const editors = new Map(
+    [...driveEditors].map(([id, sessions]) => [id, [...sessions]]),
   )
   await Promise.all(
     documents.map(({ id }) =>
@@ -34,8 +40,19 @@ export async function disconnectDriveDocuments() {
   if (getGoogleDriveAccountId() !== accountId)
     throw new Error('Google Drive account changed. Try again.')
   await disconnectGoogleDrive()
-  for (const { id } of documents)
-    await localDocumentStorage.clearDriveCopy(id, accountId)
+  let cleanupFailed = false
+  for (const { id } of documents) {
+    try {
+      await Promise.all(
+        (editors.get(id) ?? []).map((editor) => editor.destroy()),
+      )
+      await localDocumentStorage.clearDriveCopy(id, accountId)
+    } catch {
+      cleanupFailed = true
+      await localDocumentStorage.retainDriveCopy(id, accountId).catch(() => {})
+    }
+  }
+  return { cleanupFailed }
 }
 
 export async function refreshDriveDocuments() {
@@ -209,7 +226,7 @@ function openDocumentSession(id: string, doc: Doc, background = false) {
     )
     await sync.start()
   })()
-  return {
+  const session = {
     whenSynced,
     async setOfflineAvailable(value: boolean) {
       await whenSynced
@@ -221,19 +238,33 @@ function openDocumentSession(id: string, doc: Doc, background = false) {
       await whenSynced
       await local?.flush?.()
     },
-    destroy() {
+    destroy(): Promise<void> {
+      if (closing) return closing
       closed = true
       const stopping = sync?.stop()
-      closing ??= (async () => {
-        await whenSynced.catch(() => {})
-        await stopping
-        await local?.destroy()
-        await contentLock
+      closing = (async () => {
+        try {
+          await whenSynced.catch(() => {})
+          await stopping
+        } finally {
+          await local?.destroy()
+          await contentLock
+        }
         await localDocumentStorage.clearContent(id)
-      })()
+      })().finally(() => {
+        const sessions = driveEditors.get(id)
+        sessions?.delete(session)
+        if (sessions && sessions.size === 0) driveEditors.delete(id)
+      })
       return closing
     },
   }
+  if (!background && id.startsWith('G')) {
+    const sessions = driveEditors.get(id) ?? new Set<DocumentPersistence>()
+    sessions.add(session)
+    driveEditors.set(id, sessions)
+  }
+  return session
 }
 
 const offlineChanges = new Map<string, Promise<void>>()

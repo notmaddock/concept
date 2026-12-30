@@ -47,7 +47,8 @@ export async function inspectCheckpoint(document: DocumentInfo) {
       document.recoveryMissingAssets?.length
     )
       return 'unverified'
-    const name = doc.getMap<string>('metadata').get('name') ?? document.name
+    const name =
+      doc.getMap<string>('metadata').get('name')?.trim() || document.name
     const revision = await snapshotRevision(
       await captureRevisionSnapshot(name, doc),
     )

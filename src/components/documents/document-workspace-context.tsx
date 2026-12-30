@@ -85,8 +85,17 @@ function useWorkspaceState(id?: string) {
     () => undefined,
   )
   const driveConnected = Boolean(accountId)
+  const [disconnecting, setDisconnecting] = useState(false)
+  // Sign-out changes the editor's connection state before cleanup finishes.
+  // Unmount it instead of opening another session against the same cache.
+  const closingDriveDocument =
+    disconnecting &&
+    !driveConnected &&
+    Boolean(library.document?.drive || id?.startsWith('G'))
   const document =
-    library.document && matchesDriveAccount(library.document, accountId)
+    !closingDriveDocument &&
+    library.document &&
+    matchesDriveAccount(library.document, accountId)
       ? library.document
       : undefined
 
@@ -319,10 +328,15 @@ function useWorkspaceState(id?: string) {
   )
 
   const disconnectDrive = useCallback(() => {
-    setDriveLoading(true)
+    setDisconnecting(true)
     void disconnectDriveDocuments()
-      .then(async () => {
+      .then(async ({ cleanupFailed }) => {
         setDriveIds(new Set())
+        if (cleanupFailed)
+          toast.error(
+            'Google Drive disconnected, but some offline copies could not be cleared.',
+            { id: 'document-workspace-error' },
+          )
         if (document?.drive || id?.startsWith('G')) await navigate({ to: '/' })
       })
       .catch((cause: unknown) =>
@@ -333,7 +347,7 @@ function useWorkspaceState(id?: string) {
           { id: 'document-workspace-error' },
         ),
       )
-      .finally(() => setDriveLoading(false))
+      .finally(() => setDisconnecting(false))
   }, [document?.drive, id, navigate])
 
   const saveToDrive = useCallback(() => setSaveToDriveOpen(true), [])
@@ -418,7 +432,7 @@ function useWorkspaceState(id?: string) {
     () => ({
       document,
       documents,
-      loaded: library.loaded,
+      loaded: library.loaded && !closingDriveDocument,
       error: library.error,
       creating: library.creating,
       createDocument,
@@ -427,7 +441,7 @@ function useWorkspaceState(id?: string) {
       renameDocumentById,
       deleteDocument,
       saveStatus,
-      driveLoading,
+      driveLoading: driveLoading || disconnecting,
       driveConnected,
       openGoogleDrivePicker,
       pickerLoading,
@@ -470,6 +484,8 @@ function useWorkspaceState(id?: string) {
       document,
       documents,
       library.loaded,
+      closingDriveDocument,
+      disconnecting,
       library.error,
       library.creating,
       createDocument,
