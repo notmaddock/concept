@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   AlignCenterIcon,
   AlignLeftIcon,
@@ -42,6 +43,16 @@ import { updateDocumentEdit } from '../document-edit'
 import { REPLACE_IMAGE_COMMAND } from '../images/commands'
 import { $isImageNode } from './ImageNode'
 import type { ImageNode } from './ImageNode'
+
+function stopsEditorKeyboard(event: ReactKeyboardEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false
+  return (
+    event.key === 'Enter' ||
+    event.key === ' ' ||
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight'
+  )
+}
 
 const resizeCorners = [
   {
@@ -200,7 +211,9 @@ export function ImageBlock({
                     event.stopPropagation()
                     void retry()
                   }}
-                  onKeyDown={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => {
+                    if (stopsEditorKeyboard(event)) event.stopPropagation()
+                  }}
                 >
                   Retry
                 </Button>
@@ -269,7 +282,7 @@ export function ImageBlock({
                   window.addEventListener('keydown', key)
                 }}
                 onKeyDown={(event) => {
-                  event.stopPropagation()
+                  if (stopsEditorKeyboard(event)) event.stopPropagation()
                   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
                     event.preventDefault()
                     const rectWidth =
