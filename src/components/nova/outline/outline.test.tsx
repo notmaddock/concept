@@ -14,7 +14,7 @@ import {
   createEditor,
   defineExtension,
 } from 'lexical'
-import type { EditorState, LexicalEditor } from 'lexical'
+import type { EditorState, LexicalEditor, NodeKey } from 'lexical'
 import { act, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
@@ -258,6 +258,7 @@ describe('shared outline reads', () => {
     const traversals = () =>
       readSpy.mock.calls.filter(([callback]) => callback === $readOutline)
         .length
+    let observer: MutationObserver | undefined
     try {
       await act(async () => {
         root.render(
@@ -290,9 +291,7 @@ describe('shared outline reads', () => {
       expect(headings.filter((heading) => !heading.id)).toHaveLength(1)
 
       const mutations: MutationRecord[] = []
-      const observer = new MutationObserver((records) =>
-        mutations.push(...records),
-      )
+      observer = new MutationObserver((records) => mutations.push(...records))
       observer.observe(host, {
         subtree: true,
         attributes: true,
@@ -346,12 +345,53 @@ describe('shared outline reads', () => {
       expect(traversals()).toBe(4)
       const added = [...host.querySelectorAll('h2')].at(-1)!
       expect(added.id).not.toBe('')
+      const addedMutations = headingMutations()
+      expect(addedMutations.length).toBeGreaterThan(0)
+      expect(addedMutations.every((record) => record.target === added)).toBe(
+        true,
+      )
       expect(
-        mutations.some(
-          (record) => record.target === added && record.attributeName === 'id',
+        new Set(addedMutations.map((record) => record.attributeName)),
+      ).toEqual(new Set(['id', 'tabindex']))
+
+      // A heading DOM element recreated under the same key keeps its id.
+      let headingKey: NodeKey | undefined
+      await act(async () =>
+        editor.update(
+          () => {
+            const first = $getRoot().getChildren().find($isHeadingNode)!
+            headingKey = first.getKey()
+            first.setTag('h3')
+          },
+          { discrete: true },
+        ),
+      )
+      const replaced = editor.getElementByKey(headingKey!) as HTMLElement
+      expect(replaced.tagName).toBe('H3')
+      expect(replaced).not.toBe(firstHeading)
+      expect(replaced.id).toBe(firstId)
+      expect(replaced.tabIndex).toBe(-1)
+      expect(traversals()).toBe(5)
+      expect(
+        [...sidebar.querySelectorAll('a')].some(
+          (link) => link.hash === `#${firstId}`,
         ),
       ).toBe(true)
-      observer.disconnect()
+
+      // Detaching and reattaching the same root restores heading ids.
+      const rootElement = editor.getRootElement()!
+      await act(async () => {
+        editor.setRootElement(null)
+        editor.setRootElement(rootElement)
+      })
+      const reattached = [
+        ...host.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'),
+      ].filter((heading) => heading.id)
+      const currentLinks = [...sidebar.querySelectorAll('a')]
+      expect(reattached.map((heading) => heading.id)).toEqual(
+        currentLinks.map((link) => link.hash.slice(1)),
+      )
+      expect(reattached.every((heading) => heading.tabIndex === -1)).toBe(true)
 
       const remote = createEditor({ nodes: [HeadingNode] })
       remote.update(
@@ -385,6 +425,7 @@ describe('shared outline reads', () => {
         remoteLinks.map((link) => link.hash.slice(1)),
       )
     } finally {
+      observer?.disconnect()
       readSpy.mockRestore()
       await act(async () => root.unmount())
       window.history.replaceState(null, '', window.location.pathname)
