@@ -59,7 +59,6 @@ function OpenFromDriveRoute() {
   const grantAccess = useCallback(async () => {
     if (!launch || launch.action !== 'open') return
     setGranting(true)
-    setError(undefined)
     try {
       const picked = await openGooglePicker({ fileId: launch.ids[0] })
       if (!picked) return
