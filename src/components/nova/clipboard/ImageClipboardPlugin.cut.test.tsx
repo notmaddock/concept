@@ -68,12 +68,18 @@ interface Harness {
   editor: LexicalEditor
   repository: AssetRepository
   asset: { id: AssetId; blob: Blob }
+  missingAsset?: { id: AssetId; blob: Blob }
   flush: Mock
   requestSave: Mock
   cleanup: () => Promise<void>
 }
 
-async function createHarness(options: { storeBytes?: boolean } = {}) {
+async function createHarness(
+  options: {
+    storeBytes?: boolean
+    missingSecondImage?: boolean
+  } = {},
+): Promise<Harness> {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.stubGlobal('indexedDB', new IDBFactory())
   const doc = new Doc()
@@ -83,6 +89,11 @@ async function createHarness(options: { storeBytes?: boolean } = {}) {
     type: 'image/png',
   })
   const id = await assetId(await blob.arrayBuffer())
+  const missingBlob = new Blob(
+    [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1])],
+    { type: 'image/png' },
+  )
+  const missingId = await assetId(await missingBlob.arrayBuffer())
   if (options.storeBytes !== false) {
     await repository.put(blob)
     // fake-indexeddb structured-clones jsdom blobs into plain objects, so the
@@ -147,6 +158,13 @@ async function createHarness(options: { storeBytes?: boolean } = {}) {
           ),
           $createParagraphNode().append($createTextNode('After')),
         )
+        if (options.missingSecondImage)
+          $getRoot().append(
+            $createImageNode(
+              { assetId: missingId, intrinsicWidth: 20, intrinsicHeight: 10 },
+              'Missing alt',
+            ),
+          )
         $selectAll()
       },
       { discrete: true },
@@ -163,6 +181,9 @@ async function createHarness(options: { storeBytes?: boolean } = {}) {
     editor,
     repository,
     asset: { id, blob },
+    missingAsset: options.missingSecondImage
+      ? { id: missingId, blob: missingBlob }
+      : undefined,
     flush,
     requestSave,
     cleanup,
@@ -174,6 +195,28 @@ function stubRichClipboard(
 ) {
   vi.stubGlobal('ClipboardItem', TestClipboardItem)
   vi.stubGlobal('navigator', { clipboard: { write } })
+}
+
+function trackPinRelease(h: Harness) {
+  const release = vi.fn()
+  const originalPin = h.repository.pin.bind(h.repository)
+  vi.spyOn(h.repository, 'pin').mockImplementation((ids) => {
+    const held = originalPin(ids)
+    return {
+      release: () => {
+        release()
+        held.release()
+      },
+    }
+  })
+  return release
+}
+
+async function captureWritten(items: TestClipboardItem[]) {
+  const written: Record<string, Blob> = {}
+  for (const [type, value] of Object.entries(items[0].data))
+    written[type] = await value
+  return written
 }
 
 beforeEach(() => {
@@ -197,12 +240,11 @@ it('keeps the original selection and reports once when cut has no rich clipboard
     })
     expect(h.editor.getEditorState().toJSON()).toEqual(before)
     expect(event.defaultPrevented).toBe(true)
-    expect(event.clipboardData.getData('text/plain')).toContain('Before')
-    expect(event.clipboardData.getData('text/html')).toContain(
-      'data-concept-image-asset-id',
-    )
+    expect(event.clipboardData.getData('text/plain')).toBe('')
+    expect(event.clipboardData.getData('text/html')).toBe('')
     expect(toastError).toHaveBeenCalledTimes(1)
     expect(String(toastError.mock.calls[0][0])).toContain('selection was kept')
+    expect(toastInfo).not.toHaveBeenCalled()
     expect(h.requestSave).not.toHaveBeenCalled()
   } finally {
     await h.cleanup()
@@ -222,9 +264,11 @@ it('keeps the original selection and reports once when asset pinning throws duri
       h.editor.dispatchCommand(CUT_COMMAND, asClipboardEvent(event))
     })
     expect(h.editor.getEditorState().toJSON()).toEqual(before)
-    expect(event.clipboardData.getData('text/plain')).toContain('Before')
+    expect(event.defaultPrevented).toBe(true)
+    expect(event.clipboardData.getData('text/plain')).toBe('')
     expect(toastError).toHaveBeenCalledTimes(1)
     expect(String(toastError.mock.calls[0][0])).toContain('Pin unavailable')
+    expect(String(toastError.mock.calls[0][0])).toContain('selection was kept')
     expect(h.requestSave).not.toHaveBeenCalled()
   } finally {
     await h.cleanup()
@@ -250,20 +294,97 @@ it('keeps the original selection and reports once when image asset bytes are mis
     expect(h.editor.getEditorState().toJSON()).toEqual(before)
     expect(write).toHaveBeenCalledOnce()
     expect(String(toastError.mock.calls[0][0])).toContain('selection was kept')
+    expect(String(toastError.mock.calls[0][0])).toContain(
+      'Some images are unavailable',
+    )
+    expect(toastInfo).not.toHaveBeenCalled()
     expect(h.requestSave).not.toHaveBeenCalled()
   } finally {
     await h.cleanup()
   }
 })
 
-it('keeps the original selection and reports once when clipboard.write rejects during cut', async () => {
+it('keeps the original selection, reports once, and releases the pin when clipboard.write rejects during cut', async () => {
   const h = await createHarness()
   try {
+    const release = trackPinRelease(h)
     stubRichClipboard(
       vi.fn(async () => {
         throw new Error('Clipboard write denied')
       }),
     )
+    const before = h.editor.getEditorState().toJSON()
+    await act(async () => {
+      h.editor.dispatchCommand(
+        CUT_COMMAND,
+        asClipboardEvent(new TestClipboardEvent('cut')),
+      )
+      await vi.waitFor(() => expect(release).toHaveBeenCalledOnce(), {
+        timeout: 3000,
+        interval: 10,
+      })
+    })
+    expect(h.editor.getEditorState().toJSON()).toEqual(before)
+    expect(toastError).toHaveBeenCalledTimes(1)
+    expect(String(toastError.mock.calls[0][0])).toContain(
+      'Clipboard write denied',
+    )
+    expect(String(toastError.mock.calls[0][0])).toContain('selection was kept')
+    expect(release).toHaveBeenCalledOnce()
+    expect(h.requestSave).not.toHaveBeenCalled()
+  } finally {
+    await h.cleanup()
+  }
+})
+
+it('abandons a pending cut when the editor state changes before the write settles', async () => {
+  const h = await createHarness()
+  try {
+    let publish!: () => void
+    const gate = new Promise<void>((resolve) => {
+      publish = resolve
+    })
+    const write = vi.fn(async (items: TestClipboardItem[]) => {
+      await captureWritten(items)
+      await gate
+    })
+    stubRichClipboard(write)
+    const release = trackPinRelease(h)
+    const before = h.editor.getEditorState().toJSON()
+    await act(async () => {
+      h.editor.dispatchCommand(
+        CUT_COMMAND,
+        asClipboardEvent(new TestClipboardEvent('cut')),
+      )
+    })
+    await act(async () => {
+      h.editor.update(() => $getRoot().selectStart(), { discrete: true })
+    })
+    await act(async () => {
+      publish()
+      await vi.waitFor(() => expect(release).toHaveBeenCalledOnce(), {
+        timeout: 3000,
+        interval: 10,
+      })
+    })
+    expect(write).toHaveBeenCalledOnce()
+    expect(h.editor.getEditorState().toJSON()).toEqual(before)
+    expect(JSON.stringify(h.editor.getEditorState().toJSON())).toContain(
+      '"type":"image"',
+    )
+    expect(toastError).not.toHaveBeenCalled()
+    expect(h.requestSave).not.toHaveBeenCalled()
+  } finally {
+    await h.cleanup()
+  }
+})
+
+it('keeps the original selection when only some image bytes are missing during cut', async () => {
+  const h = await createHarness({ missingSecondImage: true })
+  try {
+    const write = vi.fn(async () => {})
+    stubRichClipboard(write)
+    expect(h.missingAsset).toBeDefined()
     const before = h.editor.getEditorState().toJSON()
     await act(async () => {
       h.editor.dispatchCommand(
@@ -276,9 +397,41 @@ it('keeps the original selection and reports once when clipboard.write rejects d
       })
     })
     expect(h.editor.getEditorState().toJSON()).toEqual(before)
+    expect(write).toHaveBeenCalledOnce()
+    expect(String(toastError.mock.calls[0][0])).toContain('selection was kept')
     expect(String(toastError.mock.calls[0][0])).toContain(
-      'Clipboard write denied',
+      'Some images are unavailable',
     )
+    expect(toastInfo).not.toHaveBeenCalled()
+    expect(h.requestSave).not.toHaveBeenCalled()
+  } finally {
+    await h.cleanup()
+  }
+})
+
+it('copies with a placeholder for a missing image and informs once without deleting the selection', async () => {
+  const h = await createHarness({ missingSecondImage: true })
+  try {
+    let written: Record<string, Blob> = {}
+    stubRichClipboard(async (items) => {
+      written = await captureWritten(items)
+    })
+    const before = h.editor.getEditorState().toJSON()
+    await act(async () => {
+      h.editor.dispatchCommand(
+        COPY_COMMAND,
+        asClipboardEvent(new TestClipboardEvent('copy')),
+      )
+      await vi.waitFor(() => expect(toastInfo).toHaveBeenCalledOnce(), {
+        timeout: 3000,
+        interval: 10,
+      })
+    })
+    expect(h.editor.getEditorState().toJSON()).toEqual(before)
+    expect(toastError).not.toHaveBeenCalled()
+    const html = await written['text/html'].text()
+    expect(html).toContain('data:image/png;base64,')
+    expect(html).toContain('[Image: Missing alt]')
     expect(h.requestSave).not.toHaveBeenCalled()
   } finally {
     await h.cleanup()
@@ -289,30 +442,36 @@ it('removes the original only after a complete cut and pastes portably into anot
   const source = await createHarness()
   const written: Record<string, Blob> = {}
   stubRichClipboard(async (items) => {
-    for (const [type, value] of Object.entries(items[0].data))
-      written[type] = await value
+    Object.assign(written, await captureWritten(items))
   })
-  await act(async () => {
-    source.editor.dispatchCommand(
-      CUT_COMMAND,
-      asClipboardEvent(new TestClipboardEvent('cut')),
-    )
-    await vi.waitFor(() => expect(source.requestSave).toHaveBeenCalledOnce(), {
-      timeout: 3000,
-      interval: 10,
+  let html = ''
+  try {
+    await act(async () => {
+      source.editor.dispatchCommand(
+        CUT_COMMAND,
+        asClipboardEvent(new TestClipboardEvent('cut')),
+      )
+      await vi.waitFor(
+        () => expect(source.requestSave).toHaveBeenCalledOnce(),
+        {
+          timeout: 3000,
+          interval: 10,
+        },
+      )
     })
-  })
-  expect(toastError).not.toHaveBeenCalled()
-  expect(
-    source.editor.getEditorState().read(() => $getRoot().getTextContent()),
-  ).toBe('')
-  expect(JSON.stringify(source.editor.getEditorState().toJSON())).not.toContain(
-    '"type":"image"',
-  )
-  const html = await written['text/html'].text()
-  expect(html).toContain('data-concept-fragment')
-  expect(html).toContain('data:image/png;base64,')
-  await source.cleanup()
+    expect(toastError).not.toHaveBeenCalled()
+    expect(
+      source.editor.getEditorState().read(() => $getRoot().getTextContent()),
+    ).toBe('')
+    expect(
+      JSON.stringify(source.editor.getEditorState().toJSON()),
+    ).not.toContain('"type":"image"')
+    html = await written['text/html'].text()
+    expect(html).toContain('data-concept-fragment')
+    expect(html).toContain('data:image/png;base64,')
+  } finally {
+    await source.cleanup()
+  }
 
   const destination = await createHarness({ storeBytes: false })
   try {
@@ -370,6 +529,7 @@ it('still writes the text and HTML fallback for copy without deleting the select
     expect(String(toastError.mock.calls[0][0])).toContain(
       'cannot copy embedded images',
     )
+    expect(toastInfo).not.toHaveBeenCalled()
     expect(h.requestSave).not.toHaveBeenCalled()
   } finally {
     await h.cleanup()
