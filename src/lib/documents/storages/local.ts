@@ -300,35 +300,66 @@ export const localDocumentStorage: DocumentStorage & {
   },
   async patchMany(entries) {
     if (!entries.length) return []
+    const grouped = new Map<
+      string,
+      {
+        initial?: DocumentInfo
+        updates: Array<(document: DocumentInfo) => DocumentInfo>
+      }
+    >()
+    for (const entry of entries) {
+      const group = grouped.get(entry.id)
+      if (group) group.updates.push(entry.update)
+      else
+        grouped.set(entry.id, {
+          initial: entry.initial,
+          updates: [entry.update],
+        })
+    }
     const db = await database()
     const written = await new Promise<Array<DocumentInfo>>(
       (resolve, reject) => {
         const transaction = db.transaction('documents', 'readwrite')
         const store = transaction.objectStore('documents')
-        const results: Array<DocumentInfo | undefined> = []
-        entries.forEach((entry, index) => {
-          const request: IDBRequest<DocumentInfo | undefined> = store.get(
-            entry.id,
-          )
+        const results: Array<DocumentInfo> = []
+        let failure: unknown
+        const fail = (error: unknown) => {
+          failure ??= error
+          transaction.abort()
+        }
+        for (const [id, group] of grouped) {
+          const request: IDBRequest<DocumentInfo | undefined> = store.get(id)
           request.onsuccess = () => {
-            const existing = request.result
-            const current = existing ?? entry.initial
-            if (!current) return
-            const updated = entry.update(current)
-            if (!existing || !isSameDocument(existing, updated)) {
-              store.put(updated)
-              results[index] = updated
+            try {
+              const existing = request.result
+              let current = existing ?? group.initial
+              if (!current) return
+              for (const update of group.updates) current = update(current)
+              if (!existing || !isSameDocument(existing, current)) {
+                store.put(current)
+                results.push(current)
+              }
+            } catch (error) {
+              fail(error)
             }
           }
-        })
-        transaction.oncomplete = () =>
-          resolve(
-            results.filter((document): document is DocumentInfo =>
-              Boolean(document),
-            ),
+        }
+        transaction.oncomplete = () => resolve(results)
+        transaction.onabort = () =>
+          reject(
+            failure ??
+              transaction.error ??
+              new Error('Could not update documents'),
           )
-        transaction.onabort = transaction.onerror = () =>
-          reject(transaction.error ?? new Error('Could not update documents'))
+        transaction.onerror = (event) => {
+          const requestError = (event.target as IDBRequest | null)?.error
+          reject(
+            failure ??
+              requestError ??
+              transaction.error ??
+              new Error('Could not update documents'),
+          )
+        }
       },
     )
     const published = written.filter((document) => !document.importing)

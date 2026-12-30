@@ -4,22 +4,10 @@ import { useNavigate } from '@tanstack/react-router'
 import { documentStorage } from '#/lib/documents/document-storage'
 import { documentHash } from '#/lib/documents/document-url'
 import type {
-  DocumentChange,
   DocumentInfo,
   DocumentStorage,
+  SingleDocumentChange,
 } from '#/lib/documents/storage'
-
-type LibraryChange = Exclude<DocumentChange, { type: 'batch' }>
-
-function flattenChanges(change: DocumentChange): Array<LibraryChange> {
-  if (change.type !== 'batch') return [change]
-  const flat: Array<LibraryChange> = []
-  for (const inner of change.changes) {
-    if (inner.type === 'batch') flat.push(...flattenChanges(inner))
-    else flat.push(inner)
-  }
-  return flat
-}
 
 export function useDocuments(
   id?: string,
@@ -50,7 +38,7 @@ export function useDocuments(
   useEffect(() => {
     let active = true
     let reading = false
-    const changesDuringRead = new Map<string, LibraryChange>()
+    const changesDuringRead = new Map<string, SingleDocumentChange>()
     const refresh = () => {
       if (reading) return
       reading = true
@@ -91,35 +79,34 @@ export function useDocuments(
         })
     }
     const unsubscribe = storage.subscribe((change) => {
-      const changes = flattenChanges(change)
+      const changes = change.type === 'batch' ? change.changes : [change]
+      if (!changes.length) return
       if (reading)
         for (const item of changes)
           changesDuringRead.set(
             item.type === 'upsert' ? item.document.id : item.id,
             item,
           )
+      const hasUpsert = changes.some((item) => item.type === 'upsert')
       setDocuments((items) => {
-        let next = items
+        const next = new Map(items.map((item) => [item.id, item]))
         for (const item of changes) {
-          if (item.type === 'upsert')
-            next = [
-              item.document,
-              ...next.filter((entry) => entry.id !== item.document.id),
-            ]
-          else next = next.filter((entry) => entry.id !== item.id)
+          if (item.type === 'upsert') next.set(item.document.id, item.document)
+          else next.delete(item.id)
         }
-        return next === items
-          ? items
-          : next.sort((a, b) => b.updatedAt - a.updatedAt)
+        const list = [...next.values()]
+        return hasUpsert ? list.sort((a, b) => b.updatedAt - a.updatedAt) : list
       })
-      for (const item of changes) {
-        if (
-          item.type === 'delete' &&
-          !deletePending.current.has(item.id) &&
-          item.id === activeId.current
-        )
-          void navigate({ to: '/' })
-      }
+      const net = new Map<string, SingleDocumentChange>()
+      for (const item of changes)
+        net.set(item.type === 'upsert' ? item.document.id : item.id, item)
+      const openId = activeId.current
+      const activeChange = openId === undefined ? undefined : net.get(openId)
+      if (
+        activeChange?.type === 'delete' &&
+        !deletePending.current.has(activeChange.id)
+      )
+        void navigate({ to: '/' })
     })
     refresh()
     window.addEventListener('focus', refresh)

@@ -28,10 +28,11 @@ export interface DocumentPersistence {
   destroy: () => Promise<void>
 }
 
+export type SingleDocumentChange =
+  { type: 'upsert'; document: DocumentInfo } | { type: 'delete'; id: string }
+
 export type DocumentChange =
-  | { type: 'upsert'; document: DocumentInfo }
-  | { type: 'delete'; id: string }
-  | { type: 'batch'; changes: Array<DocumentChange> }
+  SingleDocumentChange | { type: 'batch'; changes: Array<SingleDocumentChange> }
 
 export interface DocumentStorage {
   subscribe: (listener: (change: DocumentChange) => void) => () => void
