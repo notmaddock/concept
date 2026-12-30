@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => ({
   setOffline: vi.fn<(id: string, value: boolean) => Promise<void>>(
     async () => {},
   ),
+  setRevisionMetadataRequested:
+    vi.fn<(id: string, requested: boolean) => void>(),
   download: vi.fn<(name: string, doc: Doc) => Promise<void>>(async () => {}),
   documents: [] as DocumentInfo[],
   document: undefined as DocumentInfo | undefined,
@@ -80,6 +82,7 @@ vi.mock('#/lib/documents/storage', () => ({
 vi.mock('#/lib/documents/sync', () => ({
   documentSessions: new Map(),
   getSaveStatus: () => mocks.status,
+  setRevisionMetadataRequested: mocks.setRevisionMetadataRequested,
   subscribeSaveStatus: () => () => {},
 }))
 vi.mock('#/lib/documents/concept-file', async (importOriginal) => {
