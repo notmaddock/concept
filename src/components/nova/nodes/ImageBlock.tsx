@@ -148,6 +148,7 @@ export function ImageBlock({
             setSelected(true)
           }}
           onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return
             if (event.key === 'Enter' && canEdit) {
               event.preventDefault()
               event.stopPropagation()
@@ -199,6 +200,7 @@ export function ImageBlock({
                     event.stopPropagation()
                     void retry()
                   }}
+                  onKeyDown={(event) => event.stopPropagation()}
                 >
                   Retry
                 </Button>
@@ -267,9 +269,9 @@ export function ImageBlock({
                   window.addEventListener('keydown', key)
                 }}
                 onKeyDown={(event) => {
+                  event.stopPropagation()
                   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
                     event.preventDefault()
-                    event.stopPropagation()
                     const rectWidth =
                       blockRef.current?.getBoundingClientRect().width
                     const visibleWidth =
