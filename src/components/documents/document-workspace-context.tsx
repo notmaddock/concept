@@ -369,7 +369,10 @@ function useWorkspaceState(id?: string) {
     setRevisionMetadataOpen(open)
   }, [])
   useEffect(() => {
-    if (!document?.id) return
+    if (!document?.id) {
+      setRevisionMetadataOpen(false)
+      return
+    }
     setRevisionMetadataRequested(document.id, revisionMetadataOpen)
     return () => {
       setRevisionMetadataRequested(document.id, false)

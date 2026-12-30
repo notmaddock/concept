@@ -501,6 +501,21 @@ it('moves a revision metadata request across document switches and releases it w
     'doc-2',
     false,
   )
+
+  mocks.document = { id: 'doc-3', name: 'Doc 3', updatedAt: 3 }
+  await act(async () => {
+    root.render(<App />)
+    await Promise.resolve()
+  })
+  expect(mocks.setRevisionMetadataRequested).not.toHaveBeenCalledWith(
+    'doc-3',
+    true,
+  )
+
+  await act(async () => {
+    workspace.requestRevisionMetadata(true)
+  })
+  expect(mocks.setRevisionMetadataRequested).toHaveBeenCalledWith('doc-3', true)
 })
 
 it('releases a revision metadata request when the workspace unmounts', async () => {

@@ -96,3 +96,19 @@ it('reports popover visibility so revision metadata is requested on open', async
   await act(async () => harness.container.querySelector('button')!.click())
   expect(onOpenChange).toHaveBeenCalledWith(true)
 })
+
+it('reports closing when unmounted while the popover is open', async () => {
+  const onOpenChange = vi.fn()
+  await act(async () => {
+    harness.root.render(
+      <DocumentSaveStatus
+        status={{ phase: 'local' }}
+        onOpenChange={onOpenChange}
+      />,
+    )
+  })
+  await act(async () => harness.container.querySelector('button')!.click())
+  expect(onOpenChange).toHaveBeenCalledWith(true)
+  await harness.render(null)
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+})

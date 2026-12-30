@@ -225,6 +225,7 @@ beforeEach(() => {
 afterEach(async () => {
   setLiveCollaborationEnabled(true)
   await session.stop()
+  setRevisionMetadataRequested(info.id, false)
   unsubscribeAssets()
   unregisterCollector()
   assetRetryPolicy.jitter = previousRetryJitter
