@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   AlignCenterIcon,
   AlignLeftIcon,
@@ -42,6 +43,16 @@ import { updateDocumentEdit } from '../document-edit'
 import { REPLACE_IMAGE_COMMAND } from '../images/commands'
 import { $isImageNode } from './ImageNode'
 import type { ImageNode } from './ImageNode'
+
+function stopsEditorKeyboard(event: ReactKeyboardEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false
+  return (
+    event.key === 'Enter' ||
+    event.key === ' ' ||
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight'
+  )
+}
 
 const resizeCorners = [
   {
@@ -135,7 +146,11 @@ export function ImageBlock({
             maxWidth: '100%',
             marginLeft: alignment === 'left' ? 0 : 'auto',
             marginRight: alignment === 'right' ? 0 : 'auto',
-            aspectRatio: `${source.intrinsicWidth} / ${source.intrinsicHeight}`,
+            ...(available
+              ? {
+                  aspectRatio: `${source.intrinsicWidth} / ${source.intrinsicHeight}`,
+                }
+              : {}),
           }}
         >
           <ContextMenuTrigger
@@ -144,7 +159,7 @@ export function ImageBlock({
             tabIndex={0}
             aria-label={altText ? `Image: ${altText}` : 'Image'}
             aria-pressed={selected}
-            className={`block h-full w-full outline-offset-[-0.5px] ${selected ? 'outline-1 outline-primary' : ''}`}
+            className={`block w-full outline-offset-[-0.5px] ${available ? 'h-full' : ''} ${selected ? 'outline-1 outline-primary' : ''}`}
             onClick={(event) => {
               event.preventDefault()
               clearSelection()
@@ -165,6 +180,7 @@ export function ImageBlock({
               }
               if (event.key === ' ') {
                 event.preventDefault()
+                event.stopPropagation()
                 clearSelection()
                 setSelected(true)
               }
@@ -188,7 +204,7 @@ export function ImageBlock({
               />
             ) : (
               <div
-                className="flex h-full min-h-16 w-full items-center justify-center rounded bg-muted p-3 text-sm text-muted-foreground"
+                className="flex min-h-16 w-full items-center justify-center rounded bg-muted p-3 text-sm text-muted-foreground"
                 role="status"
               >
                 <span>
@@ -199,18 +215,21 @@ export function ImageBlock({
             )}
           </ContextMenuTrigger>
           {!available && resolution.state === 'unavailable' && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="absolute bottom-1 left-1/2 -translate-x-1/2"
-              onKeyDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation()
-                void retry()
-              }}
-            >
-              Retry
-            </Button>
+            <div className="mt-2 flex justify-center">
+              <Button
+                variant="ghost"
+                size="sm"
+                onKeyDown={(event) => {
+                  if (stopsEditorKeyboard(event)) event.stopPropagation()
+                }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void retry()
+                }}
+              >
+                Retry
+              </Button>
+            </div>
           )}
           {selected &&
             canEdit &&
@@ -274,7 +293,7 @@ export function ImageBlock({
                   window.addEventListener('keydown', key)
                 }}
                 onKeyDown={(event) => {
-                  event.stopPropagation()
+                  if (stopsEditorKeyboard(event)) event.stopPropagation()
                   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
                     event.preventDefault()
                     const rectWidth =
