@@ -7,6 +7,8 @@ import { documentFormats } from '../formats'
 
 export type { ExportFormat }
 
+const listFormat = new Intl.ListFormat('en')
+
 export type ExportFile = {
   content: string
   extension: string
@@ -76,7 +78,7 @@ const serializers: Record<
         features.columns ? 'exports columns in reading order' : null,
         features.mergedCells ? 'flattens merged cells' : null,
       ].filter((difference) => difference !== null)
-      const summary = new Intl.ListFormat('en').format(differences)
+      const summary = listFormat.format(differences)
       return {
         content: exportMarkdown(editor),
         notice: summary
@@ -87,10 +89,9 @@ const serializers: Record<
   },
   html: async (editor, name, resolver) => {
     // Deferred import to avoid bundling HTML export generator during initial load
-    const { exportHtml } = await import('./html')
+    const { exportHtmlDocument } = await import('./html')
     const state = editor.getEditorState()
-    const html = state.read(() => exportHtml(editor, name))
-    const output = new DOMParser().parseFromString(html, 'text/html')
+    const output = state.read(() => exportHtmlDocument(editor, name))
     const images = imageElements(output)
     const missing = output.querySelector('[data-concept-note]')
       ? await (
@@ -128,12 +129,8 @@ export async function serializeExport(
 }
 
 export function exportFilename(name: string, extension: string) {
-  const safeName = Array.from(name, (character) =>
-    character.charCodeAt(0) < 32 || /[<>:"/\\|?*]/.test(character)
-      ? '_'
-      : character,
-  )
-    .join('')
+  const safeName = name
+    .replace(/[\p{Cc}<>:"/\\|?*]/gu, '_')
     .replace(/[. ]+$/, '')
   return `${safeName || 'Untitled document'}.${extension}`
 }
