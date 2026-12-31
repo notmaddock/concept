@@ -42,6 +42,9 @@ export function FloatingLinkEditor({
     if (editing) inputRef.current?.focus()
   }, [editing])
 
+  // A persisted or collaboratively merged URL can carry a scheme outside the
+  // allowlist, so only a normalized URL may become a clickable href.
+  const safeUrl = normalizeLinkUrl(url)
   const attributes = linkAttributes(url)
   const top =
     rect.top + rect.height + 8 > window.innerHeight - 120
@@ -123,15 +126,21 @@ export function FloatingLinkEditor({
         </form>
       ) : (
         <div className="flex items-center gap-1">
-          <a
-            href={url}
-            target={attributes.target ?? '_blank'}
-            rel={attributes.rel ?? 'noopener noreferrer'}
-            className="min-w-0 flex-1 truncate text-sm text-primary underline underline-offset-2 hover:underline"
-            onClick={(event) => event.stopPropagation()}
-          >
-            {url}
-          </a>
+          {safeUrl ? (
+            <a
+              href={safeUrl}
+              target={attributes.target ?? '_blank'}
+              rel={attributes.rel ?? 'noopener noreferrer'}
+              className="min-w-0 flex-1 truncate text-sm text-primary underline underline-offset-2 hover:underline"
+              onClick={(event) => event.stopPropagation()}
+            >
+              {url}
+            </a>
+          ) : (
+            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+              {url}
+            </span>
+          )}
           <Button
             type="button"
             size="icon-sm"
