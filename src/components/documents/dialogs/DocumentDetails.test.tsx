@@ -8,10 +8,8 @@ import {
 import { Doc, encodeStateAsUpdate } from 'yjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setupTestRoot } from '#/test/react-test'
-import {
-  DocumentDetailsDialog,
-  DocumentDetailsPopover,
-} from './DocumentDetails'
+import { DocumentDetailsDialog } from './DocumentDetails'
+import { DocumentDetailsPopover } from '../list/DocumentDetailsPopover'
 import { localDocumentStorage } from '#/lib/documents/storage'
 import { $setPageSetup, DEFAULT_PAGE_SETUP } from '#/lib/documents/page-setup'
 import * as yjs from 'yjs'
@@ -248,8 +246,9 @@ it('coalesces document updates and skips serialization for selection-only change
     doc.getText('statistics').insert(0, 'update')
     await Promise.resolve()
   })
-  expect(serialize).toHaveBeenCalledTimes(1)
+  expect(serialize).not.toHaveBeenCalled()
   await act(() => vi.advanceTimersByTime(400))
+  expect(serialize).toHaveBeenCalledTimes(1)
   expect(value('Words')).toBe('2')
   serialize.mockRestore()
 })

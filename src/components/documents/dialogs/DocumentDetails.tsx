@@ -16,14 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '#/components/ui/dialog'
-import {
-  DetailRows,
-  metadataRows,
-  StorageLocation,
-} from '../DocumentMetadataRows'
-
-export { StorageLocation }
-export { DocumentDetailsPopover } from '../list/DocumentDetailsPopover'
+import { DetailRows, metadataRows } from '../DocumentMetadataRows'
 
 function pageSetupRows(setup: PageSetup): Array<[string, string]> {
   if (setup.mode !== 'paper') return [['Layout', 'Pageless']]
@@ -76,9 +69,7 @@ export function DocumentDetailsDialog({
       if (!editor || !doc) return false
       let disposed = false
       let refreshTimer: ReturnType<typeof setTimeout> | undefined
-      let docBytes = encodeStateAsUpdate(doc).byteLength
-      function refresh() {
-        if (!editor || !doc) return
+      const refresh = () => {
         const { text, setup } = editor.getEditorState().read(() => ({
           text: $getRoot().getTextContent(),
           setup: $getPageSetup(),
@@ -87,7 +78,10 @@ export function DocumentDetailsDialog({
         setStatistics([
           ['Words', words.toLocaleString()],
           ['Characters', characters.toLocaleString()],
-          ['Document state', formatFileSize(docBytes)],
+          [
+            'Document state',
+            formatFileSize(encodeStateAsUpdate(doc).byteLength),
+          ],
           ['Format', 'Concept · Version 2'],
           ...pageSetupRows(setup),
         ])
@@ -103,7 +97,6 @@ export function DocumentDetailsDialog({
       }
       const handleDocUpdate = () => {
         if (disposed) return
-        docBytes = encodeStateAsUpdate(doc).byteLength
         schedule()
       }
       unsubscribe = editor.registerUpdateListener(

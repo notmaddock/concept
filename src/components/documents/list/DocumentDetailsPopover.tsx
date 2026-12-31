@@ -10,8 +10,6 @@ import {
   PopoverTrigger,
 } from '#/components/ui/popover'
 
-export { StorageLocation }
-
 export function DocumentDetailsPopover({
   document,
   children,
