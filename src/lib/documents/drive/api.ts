@@ -16,6 +16,9 @@ const fields =
   'id,name,mimeType,modifiedTime,size,version,headRevisionId,capabilities(canEdit,canModifyContent,canComment,canCopy)'
 const conditionalFields =
   'id,title,mimeType,modifiedDate,fileSize,version,headRevisionId,etag,capabilities(canEdit,canModifyContent,canComment,canCopy)'
+// Drive rejects resource keys containing CR, LF or other separators when the
+// header value is set, and the pair format is `id/key` for Drive IDs.
+const validResourceKey = /^[A-Za-z0-9_-]{1,200}$/
 
 export interface DriveCapabilities {
   canEdit?: boolean
@@ -104,7 +107,7 @@ async function request(
   headers.set('Authorization', `Bearer ${token}`)
   if (resourceKeys) {
     const entries = Object.entries(resourceKeys).filter(
-      ([id, key]) => id && key,
+      ([id, key]) => validResourceKey.test(id) && validResourceKey.test(key),
     )
     if (entries.length)
       headers.set(
@@ -207,7 +210,7 @@ export async function listConceptFiles(): Promise<Array<DriveFile>> {
     new URLSearchParams({
       q: `trashed = false and (mimeType = '${mimeType}' or mimeType = '${legacyConceptMimeType}' or name contains '.concept')`,
       fields: `nextPageToken,files(${fields})`,
-      pageSize: '100',
+      pageSize: '1000',
       includeItemsFromAllDrives: 'true',
       orderBy: 'modifiedTime desc',
     }),
@@ -225,7 +228,7 @@ export async function listFolders(
     new URLSearchParams({
       q: `trashed = false and mimeType = 'application/vnd.google-apps.folder' and '${parentId.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' in parents`,
       fields: `nextPageToken,files(${fields})`,
-      pageSize: '100',
+      pageSize: '1000',
       includeItemsFromAllDrives: 'true',
       orderBy: 'name',
     }),
@@ -288,12 +291,10 @@ export async function readConceptFile(
 ): Promise<DriveFileVersion & { content: Uint8Array }> {
   if (!id.trim()) throw new DriveError(400, 'Invalid file ID.')
   const resourceKeys = resourceKey ? { [id]: resourceKey } : undefined
+  let known = initial
   // Bind downloaded bytes to their validator even if another writer saves mid-read.
   for (let attempt = 0; attempt < 3; attempt++) {
-    const before =
-      attempt === 0 && initial
-        ? initial
-        : await getFileMetadata(id, signal, resourceKey)
+    const before = known ?? (await getFileMetadata(id, signal, resourceKey))
     const etag = requiredEtag(before.etag)
     const response = await request(
       `${api}/${encodeURIComponent(id)}?alt=media`,
@@ -305,6 +306,9 @@ export async function readConceptFile(
     const after = await getFileMetadata(id, signal, resourceKey)
     if (etag === requiredEtag(after.etag))
       return { file: after.file, etag, content }
+    // `after` is this attempt's fresh metadata: reuse it as the next attempt's
+    // `before` instead of re-fetching the same validators.
+    known = after
   }
   throw new DriveError(409, 'Google Drive keeps changing. Try again.')
 }
@@ -320,12 +324,12 @@ async function upload(
   signal?: AbortSignal,
   resourceKeys?: Record<string, string>,
 ): Promise<DriveFileVersion> {
-  const media = new Blob([new Uint8Array(content)])
-  if (media.size > packageLimits.packageBytes)
+  if (content.byteLength > packageLimits.packageBytes)
     throw new DriveError(
       413,
       'Concept package exceeds the configured size limit.',
     )
+  const media = new Blob([content as Uint8Array<ArrayBuffer>])
   const headers = new Headers()
   if (method === 'PUT') headers.set('If-Match', requiredEtag(etag))
   const boundary = `concept_${crypto.randomUUID()}`
