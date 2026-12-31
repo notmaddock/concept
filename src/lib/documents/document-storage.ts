@@ -189,14 +189,14 @@ export const documentStorage: DocumentStorage = {
     }
     if (!info?.drive) return localDocumentStorage.rename(id, normalized)
     const doc = new Doc()
-    const session = documentStorage.open(id, doc)
+    const session = openDocumentSession(id, doc, true)
     try {
       await session.whenSynced
-      if (documentSessions.get(id)?.isReadOnly)
+      if (session.isReadOnly)
         throw new Error('This document is view-only and cannot be renamed.')
       doc.getMap<string>('metadata').set('name', normalized)
-      await session.flush?.()
-      await documentSessions.get(id)?.sync()
+      await session.flush()
+      await session.sync()
       return await localDocumentStorage.rename(
         id,
         documentName(doc, normalized),
@@ -268,6 +268,10 @@ function openDocumentSession(id: string, doc: Doc, background = false) {
   })()
   const session = {
     whenSynced,
+    get isReadOnly() {
+      return sync?.isReadOnly ?? false
+    },
+    sync: () => sync?.sync() ?? Promise.resolve(),
     async setOfflineAvailable(value: boolean) {
       await whenSynced
       if (!sync)
