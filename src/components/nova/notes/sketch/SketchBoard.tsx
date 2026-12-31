@@ -8,6 +8,16 @@ import type { Gesture } from './gesture'
 
 export type Tool = Stroke['kind'] | 'move' | 'eraser'
 
+const strokePathCache = new WeakMap<Stroke, string>()
+
+function cachedStrokePath(stroke: Stroke): string {
+  const cached = strokePathCache.get(stroke)
+  if (cached !== undefined) return cached
+  const path = strokePath(stroke)
+  strokePathCache.set(stroke, path)
+  return path
+}
+
 function position(event: PointerEvent<SVGSVGElement>): Point {
   const box = event.currentTarget.getBoundingClientRect()
   return [
@@ -141,7 +151,7 @@ export function SketchBoard({
         </>
       )}
       {(active ? draft : strokes).map((path, index) => {
-        const d = strokePath(path)
+        const d = cachedStrokePath(path)
         return (
           <g key={index}>
             <path
