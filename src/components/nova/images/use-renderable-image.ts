@@ -39,7 +39,6 @@ export function useRenderableImage(
   }>()
   useEffect(() => {
     if (!blob) return
-    const lifetime = new AbortController()
     const cached = getCachedPreparation(source.assetId)
     if (cached) {
       setResult({
@@ -53,6 +52,7 @@ export function useRenderableImage(
       })
       return
     }
+    const lifetime = new AbortController()
     void prepareImage(blob, lifetime.signal).then(
       (image) => {
         if (lifetime.signal.aborted) return
