@@ -7,39 +7,68 @@ import {
   COMMAND_PRIORITY_EDITOR,
 } from 'lexical'
 import { XIcon } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '#/components/ui/button'
 import { countDocumentText } from '#/lib/documents/text-statistics'
 import { TOGGLE_WORD_COUNT_COMMAND } from './commands'
 
-function $readStatistics() {
+type TextStatistics = ReturnType<typeof countDocumentText>
+
+function $readSelectionStatistics(): TextStatistics | null {
   const selection = $getSelection()
-  const selectedText =
-    $isTableSelection(selection) ||
-    ($isRangeSelection(selection) && !selection.isCollapsed())
-      ? selection.getTextContent()
-      : ''
+  if (
+    !$isTableSelection(selection) &&
+    !($isRangeSelection(selection) && !selection.isCollapsed())
+  )
+    return null
+  const text = selection.getTextContent()
+  return text ? countDocumentText(text) : null
+}
+
+function $readDocumentStatistics(): TextStatistics {
+  return countDocumentText($getRoot().getTextContent())
+}
+
+type Statistics = {
+  document: TextStatistics
+  selection: TextStatistics | null
+}
+
+function $readStatistics(): Statistics {
   return {
-    document: countDocumentText($getRoot().getTextContent()),
-    selection: selectedText ? countDocumentText(selectedText) : null,
+    document: $readDocumentStatistics(),
+    selection: $readSelectionStatistics(),
   }
 }
 
 function WordCount({ close }: { close: () => void }) {
   const [editor] = useLexicalComposerContext()
   const title = useId()
-  const [statistics, setStatistics] = useState(() =>
+  const [statistics, setStatistics] = useState<Statistics>(() =>
     editor.getEditorState().read($readStatistics),
   )
+  // Counting the whole document is the expensive part of a refresh, so it is
+  // only redone when the text changed and the document is what is on screen.
+  const documentStale = useRef(false)
 
   useEffect(() => {
-    const refresh = (state = editor.getEditorState()) =>
-      setStatistics(state.read($readStatistics))
-    refresh()
-    return editor.registerUpdateListener(({ editorState, prevEditorState }) => {
-      if (editorState !== prevEditorState) refresh(editorState)
-    })
+    return editor.registerUpdateListener(
+      ({ editorState, prevEditorState, dirtyElements, dirtyLeaves }) => {
+        if (editorState === prevEditorState) return
+        if (dirtyElements.size || dirtyLeaves.size) documentStale.current = true
+        const next = editorState.read((): Partial<Statistics> => {
+          const selection = $readSelectionStatistics()
+          if (selection || !documentStale.current) return { selection }
+          documentStale.current = false
+          return { document: $readDocumentStatistics(), selection }
+        })
+        setStatistics((current) => ({
+          document: next.document ?? current.document,
+          selection: next.selection ?? null,
+        }))
+      },
+    )
   }, [editor])
 
   const counts = statistics.selection ?? statistics.document

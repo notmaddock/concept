@@ -54,7 +54,7 @@
 
   /* Remove sibling UI at every level without leaving hidden boxes or pages. */
   body:has([data-document-content])
-    :is(body, *):has([data-document-content])
+    *:has([data-document-content])
     > :not(:has([data-document-content])):not([data-document-content]) {
     display: none !important;
   }
@@ -142,9 +142,7 @@
     outline: none !important;
     box-shadow: none !important;
   }
-}
 
-@media print {
   [data-document-content] {
     --syntax-purple: #9333ea;
     --syntax-amber: #b45309;

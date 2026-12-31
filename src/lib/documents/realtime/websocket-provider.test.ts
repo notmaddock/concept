@@ -77,6 +77,10 @@ const binaryFrames = (socket: FakeSocket) =>
 const updateFrames = (socket: FakeSocket) =>
   binaryFrames(socket).filter((frame) => frame[0] === 2)
 
+/** The provider's queue of local updates waiting for the next flush. */
+const pendingOf = (provider: WebSocketRealtimeProvider) =>
+  (provider as unknown as { pendingUpdates: Uint8Array[] }).pendingUpdates
+
 const flush = async () => {
   for (let index = 0; index < 20; index++) await Promise.resolve()
 }
@@ -215,6 +219,27 @@ describe('WebSocketRealtimeProvider', () => {
     socket.serverClose(4403)
     await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectMaxMs * 2)
     expect(sockets).toHaveLength(1)
+  })
+
+  it('does not buffer local edits after the grant is revoked', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    const doc = new Doc()
+    provider.attach(doc)
+    provider.connect()
+    await flush()
+    sockets[0].open()
+    admit(sockets[0])
+    sockets[0].receive(
+      JSON.stringify({ type: 'revoked', capabilities: viewOnly }),
+    )
+    expect(provider.getState().status).toBe('revoked')
+
+    // No flush and no reconnect is coming, so these edits would sit in the
+    // queue for the life of the tab.
+    doc.getMap('metadata').set('after-revocation', 1)
+    expect(pendingOf(provider)).toHaveLength(0)
   })
 
   it('reconnects with backoff and reuses the cached ticket while unexpired', async () => {
@@ -371,6 +396,112 @@ describe('WebSocketRealtimeProvider', () => {
     await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectMaxMs * 3)
     expect(sockets).toHaveLength(1)
     expect(fetchTicket).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores close and message events from a superseded socket', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    const doc = new Doc()
+    provider.attach(doc)
+    provider.connect()
+    await flush()
+    const first = sockets[0]
+    first.open()
+    admit(first)
+    expect(provider.getState().status).toBe('connected')
+
+    // The server drops the first socket; the provider fails over to a new one.
+    first.serverClose()
+    await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectBaseMs)
+    expect(sockets).toHaveLength(2)
+    const second = sockets[1]
+    second.open()
+    admit(second)
+    expect(provider.getState().status).toBe('connected')
+
+    // A delayed close from the superseded socket must not tear down the live
+    // one or schedule another reconnect.
+    first.serverClose(1006)
+    expect(provider.getState().status).toBe('connected')
+    await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectMaxMs * 2)
+    expect(sockets).toHaveLength(2)
+
+    // A delayed frame from it must not reach the document either.
+    const stale = new Doc()
+    stale.getMap('metadata').set('name', 'stale')
+    first.receive(updateFrame(encodeStateAsUpdate(stale)))
+    expect(doc.getMap('metadata').get('name')).toBeUndefined()
+
+    // The live socket still carries local updates.
+    doc.getMap('metadata').set('name', 'live')
+    await vi.advanceTimersByTimeAsync(realtimePolicy.updateIntervalMs)
+    expect(updateFrames(second)).toHaveLength(1)
+  })
+
+  it('does not throw when a control hint hits a closing socket', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    provider.connect()
+    await flush()
+    const socket = sockets[0]
+    socket.open()
+    admit(socket)
+    const send = vi.spyOn(socket, 'send').mockImplementation(() => {
+      throw new Error('InvalidStateError')
+    })
+
+    // A save or download must survive a socket that is already going away.
+    expect(() => provider.sendCapabilities(editable)).not.toThrow()
+    expect(() => provider.notifyPublication()).not.toThrow()
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops queued updates when the session ends for good', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    const doc = new Doc()
+    provider.attach(doc)
+    provider.connect()
+    await flush()
+    sockets[0].open()
+    admit(sockets[0])
+    doc.getMap('metadata').set('queued', 1)
+    expect(pendingOf(provider)).toHaveLength(1)
+
+    provider.disconnect()
+    // Nothing will ever send these: the session is over.
+    expect(pendingOf(provider)).toHaveLength(0)
+
+    // An edit with no session and no reconnect pending must not be buffered
+    // for the life of the tab either.
+    doc.getMap('metadata').set('after-disconnect', 1)
+    expect(pendingOf(provider)).toHaveLength(0)
+  })
+
+  it('keeps queued updates while a reconnect is pending', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    const doc = new Doc()
+    provider.attach(doc)
+    provider.connect()
+    await flush()
+    sockets[0].open()
+    admit(sockets[0])
+    sockets[0].serverClose()
+    expect(provider.getState().status).toBe('disconnected')
+
+    // The reconnect is already scheduled, so edits made in the gap still ship.
+    doc.getMap('metadata').set('during-gap', 1)
+    await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectBaseMs)
+    expect(sockets).toHaveLength(2)
+    sockets[1].open()
+    admit(sockets[1])
+    await vi.advanceTimersByTimeAsync(realtimePolicy.updateIntervalMs)
+    expect(updateFrames(sockets[1])).toHaveLength(1)
   })
 
   it('disconnects on demand and reconnects with a fresh socket', async () => {

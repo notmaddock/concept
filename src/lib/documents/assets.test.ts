@@ -104,6 +104,14 @@ it('addresses exact bytes and normalizes MIME without trusting declared executab
   ).toMatchObject({ mediaType: 'image/png' })
 })
 
+it('hashes exactly the bytes of a view without copying its backing buffer', async () => {
+  const backing = new Uint8Array([0, 1, 2, 3, 4, 5])
+  const expected = await assetId(new Uint8Array([2, 3, 4]))
+  expect(await assetId(backing.subarray(2, 5))).toBe(expected)
+  expect(await assetId(backing.buffer)).not.toBe(expected)
+  expect(await assetId(backing.buffer.slice(2, 5))).toBe(expected)
+})
+
 it('commits durable immutable binary records before availability and deduplicates concurrent puts', async () => {
   const repository = open('one')
   const peer = open('one')

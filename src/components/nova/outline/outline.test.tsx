@@ -1,6 +1,7 @@
 import { ContentEditable } from '@lexical/react/LexicalContentEditable'
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext'
 import { LexicalExtensionComposer } from '@lexical/react/LexicalExtensionComposer'
+import { buildEditorFromExtensions } from '@lexical/extension'
 import {
   $createHeadingNode,
   $isHeadingNode,
@@ -537,5 +538,47 @@ describe('shared outline reads', () => {
       { text: 'Dup', children: [] },
       { text: 'Remote', children: [{ text: 'Dup', children: [] }] },
     ])
+  })
+
+  it('persists heading ids from heading changes and keeps them through deletion', () => {
+    const editor = buildEditorFromExtensions(testExtension)
+    try {
+      editor.update(
+        () => {
+          $getRoot()
+            .clear()
+            .append(
+              $createHeadingNode('h2').append($createTextNode('Dup')),
+              $createHeadingNode('h2').append($createTextNode('Dup')),
+              $createParagraphNode().append($createTextNode('Body')),
+            )
+        },
+        { discrete: true },
+      )
+
+      const persisted = () => JSON.stringify(editor.getEditorState())
+      const before = readOutline(editor.getEditorState()).map(({ id }) => id)
+      expect(new Set(before).size).toBe(2)
+      for (const id of before) expect(persisted()).toContain(id)
+
+      // Deleting one duplicate leaves the surviving heading's id alone, so a
+      // non-heading edit is all the following update needs to stay consistent.
+      editor.update(
+        () => {
+          $getRoot().getChildren().filter($isHeadingNode)[0].remove()
+          $getRoot().append(
+            $createParagraphNode().append($createTextNode('More')),
+          )
+        },
+        { discrete: true },
+      )
+
+      expect(readOutline(editor.getEditorState()).map(({ id }) => id)).toEqual([
+        before[1],
+      ])
+      expect(persisted()).toContain(before[1])
+    } finally {
+      editor.dispose()
+    }
   })
 })

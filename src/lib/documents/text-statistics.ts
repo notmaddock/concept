@@ -1,4 +1,5 @@
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
+const whitespace = /\s/u
 
 export function countDocumentText(text: string) {
   let words = 0
@@ -10,7 +11,7 @@ export function countDocumentText(text: string) {
   let charactersWithoutSpaces = 0
   for (const character of text) {
     characters++
-    if (!/\s/u.test(character)) charactersWithoutSpaces++
+    if (!whitespace.test(character)) charactersWithoutSpaces++
   }
 
   return { words, characters, charactersWithoutSpaces }

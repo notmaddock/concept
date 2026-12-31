@@ -24,6 +24,29 @@ export type PageBoxPx = {
   margins: { top: number; right: number; bottom: number; left: number }
 }
 
+const PAGE_SIDES = ['top', 'right', 'bottom', 'left'] as const
+
+/** Sets the page dimension CSS custom properties from a page box. */
+export function setPageCssVars(element: HTMLElement, box: PageBoxPx) {
+  element.style.setProperty('--page-width', formatPx(box.width))
+  element.style.setProperty('--page-height', formatPx(box.height))
+  for (const side of PAGE_SIDES) {
+    element.style.setProperty(
+      `--page-margin-${side}`,
+      formatPx(box.margins[side]),
+    )
+  }
+}
+
+/** Removes the page dimension CSS custom properties. */
+export function clearPageCssVars(element: HTMLElement) {
+  element.style.removeProperty('--page-width')
+  element.style.removeProperty('--page-height')
+  for (const side of PAGE_SIDES) {
+    element.style.removeProperty(`--page-margin-${side}`)
+  }
+}
+
 /** Converts the millimeter page model into the CSS px box used on screen. */
 export function pageBoxPx(setup: PageSetup): PageBoxPx {
   const { width, height } = pageDimensions(setup)
@@ -57,14 +80,7 @@ export function applyPageLayout(sheet: HTMLElement, setup: PageSetup) {
     sheet.style.width = `min(100%, ${formatPx(box.width)})`
     sheet.style.maxWidth = 'none'
     sheet.style.minHeight = '100%'
-    sheet.style.setProperty('--page-width', formatPx(box.width))
-    sheet.style.setProperty('--page-height', formatPx(box.height))
-    for (const side of ['top', 'right', 'bottom', 'left'] as const) {
-      sheet.style.setProperty(
-        `--page-margin-${side}`,
-        formatPx(box.margins[side]),
-      )
-    }
+    setPageCssVars(sheet, box)
     sheet.style.setProperty('--document-content-padding', '0px')
     sheet.style.setProperty(
       '--document-placeholder-top',
@@ -80,9 +96,8 @@ export function applyPageLayout(sheet: HTMLElement, setup: PageSetup) {
   sheet.style.width = '100%'
   sheet.style.maxWidth = PAGELESS_MAX_WIDTH
   sheet.style.minHeight = '100%'
-  sheet.style.removeProperty('--page-width')
-  sheet.style.removeProperty('--page-height')
-  for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+  clearPageCssVars(sheet)
+  for (const side of PAGE_SIDES) {
     sheet.style.setProperty(
       `--page-margin-${side}`,
       side === 'top' || side === 'bottom'

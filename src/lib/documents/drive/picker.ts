@@ -237,12 +237,14 @@ export async function openGooglePicker(
   return new Promise<GooglePickerDocument | null>((resolve, reject) => {
     let picker: GooglePickerInstance | undefined
     let settled = false
-    const finish = (document: GooglePickerDocument | null) => {
+    // Every exit path settles once and tears the widget down the same way.
+    const close = (document: GooglePickerDocument | null, error?: Error) => {
       if (settled) return
       settled = true
       picker?.setVisible(false)
       picker?.dispose?.()
-      resolve(document)
+      if (error) reject(error)
+      else resolve(document)
     }
     try {
       const mimeTypes =
@@ -281,7 +283,6 @@ export async function openGooglePicker(
       }
 
       builder.setCallback((data: GooglePickerCallbackData) => {
-        if (settled) return
         const action =
           (data[pickerNamespace.Response.ACTION] as string) || data.action
         if (action === pickerNamespace.Action.PICKED) {
@@ -291,7 +292,7 @@ export async function openGooglePicker(
             data.docs ||
             []
           if (docs.length === 0) {
-            finish(null)
+            close(null)
             return
           }
           const doc = docs[0]
@@ -311,15 +312,12 @@ export async function openGooglePicker(
               docMime !== 'application/vnd.concept+json' &&
               !docName.toLowerCase().endsWith('.concept'))
           ) {
-            settled = true
-            picker?.setVisible(false)
-            picker?.dispose?.()
-            reject(new Error('Select a Concept document (.concept).'))
+            close(null, new Error('Select a Concept document (.concept).'))
             return
           }
           const docUrl =
             (doc[pickerNamespace.Document.URL] as string) || doc.url
-          finish({
+          close({
             id: docId,
             name: docName,
             mimeType: docMime,
@@ -327,14 +325,15 @@ export async function openGooglePicker(
             url: docUrl,
           })
         } else if (action === pickerNamespace.Action.CANCEL) {
-          finish(null)
+          close(null)
         }
       })
 
       picker = builder.build()
       picker.setVisible(true)
     } catch (cause) {
-      reject(
+      close(
+        null,
         cause instanceof Error
           ? cause
           : new Error('Failed to open Google Drive file picker.'),

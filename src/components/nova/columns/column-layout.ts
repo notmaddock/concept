@@ -12,10 +12,12 @@ import {
   $isRootOrShadowRoot,
   $setSelection,
   COMMAND_PRIORITY_HIGH,
+  COMMAND_PRIORITY_LOW,
   defineExtension,
   DELETE_CHARACTER_COMMAND,
   KEY_TAB_COMMAND,
   mergeRegister,
+  SELECTION_CHANGE_COMMAND,
 } from 'lexical'
 import type {
   ElementNode,
@@ -279,13 +281,16 @@ export const ColumnLayoutExtension = defineExtension({
     return mergeRegister(
       editor.registerNodeTransform(ColumnLayoutNode, $normalizeLayout),
       editor.registerNodeTransform(ColumnNode, $normalizeColumn),
-      editor.registerUpdateListener(({ editorState }) => {
-        editorState.read(() => {
+      editor.registerCommand(
+        SELECTION_CHANGE_COMMAND,
+        () => {
           const selection = $getSelection()
           if ($isRangeSelection(selection)) savedSelection = selection.clone()
           else if (selection) savedSelection = null
-        })
-      }),
+          return false
+        },
+        COMMAND_PRIORITY_LOW,
+      ),
       editor.registerCommand(
         SET_COLUMN_LAYOUT_COMMAND,
         (count) => {

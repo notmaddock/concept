@@ -2,7 +2,7 @@ import { filterDocumentAction } from './filter-document-action'
 import { ActionShortcut, isMac } from './navigation-menus/ActionShortcut'
 import { ActionLabel } from './navigation-menus/ActionLabel'
 import { useDocumentWorkspace } from './document-workspace-context'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { SearchIcon, XIcon } from 'lucide-react'
 import type { NavigationOption } from './navigation-menus/document-navigation-options'
 import {
@@ -35,23 +35,26 @@ export function DocumentActionSearch({
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const matches = options
-    .map((option) => ({
-      option,
-      score: filterDocumentAction(option.id, query, [
-        option.label,
-        option.group,
-        ...option.keywords,
-        ...(option.shortcut?.keys ?? []),
-        ...(option.shortcut?.macKeys ?? []),
-      ]),
-    }))
-    .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score)
-    .map(({ option }) => option)
-  const groups = [...new Set(matches.map((option) => option.group))]
   const searchOpen = open
   const hasQuery = query.trim().length > 0
+  const matches = useMemo(() => {
+    if (!searchOpen || !hasQuery) return []
+    return options
+      .map((option) => ({
+        option,
+        score: filterDocumentAction(option.id, query, [
+          option.label,
+          option.group,
+          ...option.keywords,
+          ...(option.shortcut?.keys ?? []),
+          ...(option.shortcut?.macKeys ?? []),
+        ]),
+      }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map(({ option }) => option)
+  }, [options, query, searchOpen, hasQuery])
+  const groups = [...new Set(matches.map((option) => option.group))]
 
   function closeSearch(restoreFocus = false) {
     setOpen(false)

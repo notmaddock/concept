@@ -27,24 +27,6 @@ export function withDriveCopyLock<T>(id: string, task: () => Promise<T>) {
   return withDocumentLock(`drive-copy:${id}`, task)
 }
 
-export async function tryWithDriveCopyLock(
-  id: string,
-  task: () => Promise<void>,
-) {
-  const key = `drive-copy:${id}`
-  if (typeof navigator !== 'undefined' && 'locks' in navigator) {
-    await navigator.locks.request(
-      lockName(key),
-      { ifAvailable: true },
-      async (lock) => {
-        if (lock) await task()
-      },
-    )
-  } else if (!lifecycleTasks.has(key)) {
-    await withDocumentLock(key, task)
-  }
-}
-
 // Holds the drive-copy lock of every id that is currently free while task runs,
 // skipping ids with an in-progress drive copy. Acquisition never queues, so
 // holding several locks at once cannot deadlock against single-lock holders,

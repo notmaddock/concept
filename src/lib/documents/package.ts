@@ -4,7 +4,7 @@ import { assetId, isAssetId, normalizeAssetMediaType } from './assets'
 import type { AssetDescriptor, AssetId } from './assets'
 import { normalizeDocumentName, packageLimits } from './limits'
 import type { PackageLimits } from './limits'
-import { collectReferences, UnsupportedNodeError } from './references'
+import { collectReferencesFromDoc, UnsupportedNodeError } from './references'
 
 export interface PackageAsset {
   descriptor: AssetDescriptor
@@ -90,7 +90,9 @@ const length = (value: unknown, maximum: number): value is number =>
 const pathFor = (id: AssetId) => `assets/${id.slice(7)}`
 const compareIds = (a: AssetId, b: AssetId) => (a < b ? -1 : a > b ? 1 : 0)
 
-function validateUpdate(update: Uint8Array, limits: PackageLimits) {
+// Returns the parsed document so callers can read its shared types without
+// applying the same update to a second Doc.
+function validateUpdate(update: Uint8Array, limits: PackageLimits): Doc {
   if (update.byteLength > limits.documentBytes)
     throw new PackageSizeError(
       'The document content exceeds the size limit. Split it into separate documents.',
@@ -99,11 +101,11 @@ function validateUpdate(update: Uint8Array, limits: PackageLimits) {
   try {
     applyUpdate(doc, update)
     if (!doc.share.has('root')) fail('Missing document content')
+    return doc
   } catch (error) {
-    if (error instanceof PackageValidationError) throw error
-    fail('Invalid Yjs document')
-  } finally {
     doc.destroy()
+    if (error instanceof PackageValidationError) throw error
+    return fail('Invalid Yjs document')
   }
 }
 
@@ -436,7 +438,7 @@ export async function readPackage(
     const update = Uint8Array.from(atob(value.update), (character) =>
       character.charCodeAt(0),
     )
-    validateUpdate(update, limits)
+    const doc = validateUpdate(update, limits)
     const snapshot: NormalizedSnapshot = {
       name,
       update,
@@ -444,7 +446,7 @@ export async function readPackage(
       requiredFeatures: [],
     }
     try {
-      const missingAssets = [...collectReferences(update)].sort()
+      const missingAssets = collectReferencesFromDoc(doc).sort()
       return missingAssets.length
         ? { kind: 'incomplete', snapshot, missingAssets }
         : { kind: 'complete', snapshot }
@@ -457,6 +459,8 @@ export async function readPackage(
           features: [`node:${error.nodeType}`],
         }
       throw error
+    } finally {
+      doc.destroy()
     }
   }
   let entries: ZipEntry[]
@@ -488,38 +492,46 @@ export async function readPackage(
     (await assetId(update)) !== manifest.document.sha256
   )
     return fail('Document hash or size mismatch')
-  validateUpdate(update, limits)
-  const declared = new Set([
-    'manifest.json',
-    'document.yjs',
-    ...manifest.assets.map((asset) => asset.path),
-  ])
-  for (const entry of entries)
-    if (!declared.has(entry.path)) fail('Undeclared asset payload')
+  const doc = validateUpdate(update, limits)
   const assets: PackageAsset[] = []
   const missing = new Set<AssetId>()
-  for (const descriptor of manifest.assets) {
-    checkSignal(options.signal)
-    const entry = inventory.get(descriptor.path)
-    if (!entry) {
-      missing.add(descriptor.id)
-      continue
-    }
-    const payload = expandEntry(bytes, entry, options.signal)
-    if (
-      payload.length !== descriptor.byteLength ||
-      (await assetId(payload)) !== descriptor.id
-    )
-      return fail('Asset hash or size mismatch')
-    const mediaType = normalizeAssetMediaType(payload)
-    assets.push({
-      descriptor: { id: descriptor.id, byteLength: payload.length, mediaType },
-      blob: new Blob([new Uint8Array(payload)], { type: mediaType }),
-    })
-  }
   try {
-    for (const id of collectReferences(update))
-      if (!assets.some((asset) => asset.descriptor.id === id)) missing.add(id)
+    const declared = new Set([
+      'manifest.json',
+      'document.yjs',
+      ...manifest.assets.map((asset) => asset.path),
+    ])
+    for (const entry of entries)
+      if (!declared.has(entry.path)) fail('Undeclared asset payload')
+    const available = new Set<AssetId>()
+    for (const descriptor of manifest.assets) {
+      checkSignal(options.signal)
+      const entry = inventory.get(descriptor.path)
+      if (!entry) {
+        missing.add(descriptor.id)
+        continue
+      }
+      const payload = expandEntry(bytes, entry, options.signal)
+      if (
+        payload.length !== descriptor.byteLength ||
+        (await assetId(payload)) !== descriptor.id
+      )
+        return fail('Asset hash or size mismatch')
+      const mediaType = normalizeAssetMediaType(payload)
+      available.add(descriptor.id)
+      assets.push({
+        descriptor: {
+          id: descriptor.id,
+          byteLength: payload.length,
+          mediaType,
+        },
+        blob: new Blob([payload as Uint8Array<ArrayBuffer>], {
+          type: mediaType,
+        }),
+      })
+    }
+    for (const id of collectReferencesFromDoc(doc))
+      if (!available.has(id)) missing.add(id)
   } catch (error) {
     if (error instanceof UnsupportedNodeError)
       return {
@@ -529,6 +541,8 @@ export async function readPackage(
         features: [`node:${error.nodeType}`],
       }
     throw error
+  } finally {
+    doc.destroy()
   }
   checkSignal(options.signal)
   const snapshot = {
@@ -548,7 +562,7 @@ export async function snapshotRevision(
   },
 ): Promise<string> {
   const name = snapshot.name.trim() || 'Untitled document'
-  const update = snapshot.update.slice()
+  const update = snapshot.update
   const assets = snapshot.assets
     .map(({ descriptor }) => ({
       id: descriptor.id,
@@ -636,54 +650,58 @@ export async function writePackage(
   checkSignal(options.signal)
   const name = normalizeName(snapshot.name, limits)
   const update = snapshot.update.slice()
-  validateUpdate(update, limits)
-  const requiredFeatures = features(snapshot.requiredFeatures, limits)
-  if (requiredFeatures.some((feature) => !supportedFeatures.has(feature)))
-    fail('Unsupported required package feature')
-  const required = collectReferences(update)
-  const assets = snapshot.assets
-    .map(({ descriptor, blob }) => ({ descriptor: { ...descriptor }, blob }))
-    .sort((a, b) => compareIds(a.descriptor.id, b.descriptor.id))
-  const manifestBytes = packageManifest(
-    name,
-    update.length,
-    assets.map(({ descriptor }) => descriptor),
-    requiredFeatures,
-    await assetId(update),
-    limits,
-  )
-  const ids = new Set<AssetId>()
-  const payloads: Record<string, Uint8Array> = Object.create(null) as Record<
-    string,
-    Uint8Array
-  >
-  payloads['document.yjs'] = update
-  for (const { descriptor, blob } of assets) {
+  const doc = validateUpdate(update, limits)
+  try {
+    const requiredFeatures = features(snapshot.requiredFeatures, limits)
+    if (requiredFeatures.some((feature) => !supportedFeatures.has(feature)))
+      fail('Unsupported required package feature')
+    const required = collectReferencesFromDoc(doc)
+    const assets = snapshot.assets
+      .map(({ descriptor, blob }) => ({ descriptor: { ...descriptor }, blob }))
+      .sort((a, b) => compareIds(a.descriptor.id, b.descriptor.id))
+    const manifestBytes = packageManifest(
+      name,
+      update.length,
+      assets.map(({ descriptor }) => descriptor),
+      requiredFeatures,
+      await assetId(update),
+      limits,
+    )
+    const ids = new Set<AssetId>()
+    const payloads: Record<string, Uint8Array> = Object.create(null) as Record<
+      string,
+      Uint8Array
+    >
+    payloads['document.yjs'] = update
+    for (const { descriptor, blob } of assets) {
+      checkSignal(options.signal)
+      if (
+        !isAssetId(descriptor.id) ||
+        !length(descriptor.byteLength, limits.assetBytes) ||
+        descriptor.byteLength !== blob.size ||
+        ids.has(descriptor.id)
+      )
+        fail('Invalid or duplicate package asset')
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      if (
+        (await assetId(bytes)) !== descriptor.id ||
+        normalizeAssetMediaType(bytes) !== descriptor.mediaType
+      )
+        fail('Asset descriptor does not match its bytes')
+      ids.add(descriptor.id)
+      payloads[pathFor(descriptor.id)] = bytes
+    }
+    const missing = required.filter((id) => !ids.has(id))
+    if (missing.length) throw new IncompleteAssetsError(missing)
     checkSignal(options.signal)
-    if (
-      !isAssetId(descriptor.id) ||
-      !length(descriptor.byteLength, limits.assetBytes) ||
-      descriptor.byteLength !== blob.size ||
-      ids.has(descriptor.id)
+    // Stored entries keep already-compressed assets intact and bound writer CPU.
+    const output = zipSync(
+      { 'manifest.json': manifestBytes, ...payloads },
+      { level: 0 },
     )
-      fail('Invalid or duplicate package asset')
-    const bytes = new Uint8Array(await blob.arrayBuffer())
-    if (
-      (await assetId(bytes)) !== descriptor.id ||
-      normalizeAssetMediaType(bytes) !== descriptor.mediaType
-    )
-      fail('Asset descriptor does not match its bytes')
-    ids.add(descriptor.id)
-    payloads[pathFor(descriptor.id)] = bytes
+    if (output.length > limits.packageBytes) throw new PackageSizeError()
+    return output
+  } finally {
+    doc.destroy()
   }
-  const missing = [...required].filter((id) => !ids.has(id))
-  if (missing.length) throw new IncompleteAssetsError(missing)
-  checkSignal(options.signal)
-  // Stored entries keep already-compressed assets intact and bound writer CPU.
-  const output = zipSync(
-    { 'manifest.json': manifestBytes, ...payloads },
-    { level: 0 },
-  )
-  if (output.length > limits.packageBytes) throw new PackageSizeError()
-  return output
 }

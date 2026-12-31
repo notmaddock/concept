@@ -83,6 +83,16 @@ function syncStep1(doc: Doc) {
   return encoding.toUint8Array(encoder)
 }
 
+/** Lets every already-scheduled microtask run, e.g. a background revalidation. */
+async function settle() {
+  for (let index = 0; index < 20; index++) await Promise.resolve()
+}
+
+/** The room's verdict cache, read-only, so its bounds can be asserted. */
+function verdictsOf(room: DocumentRoom) {
+  return (room as unknown as { verdicts: Map<string, { at: number }> }).verdicts
+}
+
 function updateMessage(update: Uint8Array) {
   const encoder = encoding.createEncoder()
   writeUpdate(encoder, update)
@@ -611,11 +621,171 @@ describe('DocumentRoom revalidation resilience', () => {
     now += 31_000 // move past the verdict cache TTL
     await room.revalidate()
     // Fires on admission too, so assert the latest report is the downgrade.
-    expect(onCapabilitiesChanged).toHaveBeenLastCalledWith('s1', viewerCaps)
-    expect(onCapabilitiesChanged.mock.calls).toEqual([
-      ['s1', editorCaps],
-      ['s1', viewerCaps],
+    // Fires only when capabilities actually moved, so admission (which repeats
+    // the ticket's own capabilities) reports nothing.
+    expect(onCapabilitiesChanged.mock.calls).toEqual([['s1', viewerCaps]])
+    room.remove('s1')
+  })
+
+  it('keeps the room when a publication revalidation hits a Drive outage', async () => {
+    const verifier = makeVerifier({ 'user-1': editorCaps })
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+    await room.admit(socket, await ticketFor('user-1', editorCaps))
+
+    const verify = vi.fn(async () => {
+      throw new Error('Drive files.get failed with status 500.')
+    })
+    verifier.verify = verify
+    // A save marks the verdict stale; the pass that follows cannot reach
+    // Drive, so the last known verdict has to stand in for it.
+    room.receive('s1', encodeControlMessage({ type: 'publication' }))
+    await vi.waitFor(() => expect(verify).toHaveBeenCalled())
+
+    await room.revalidate()
+
+    expect(socket.closed).toBeUndefined()
+    expect(room.clientCount()).toBe(1)
+    expect(room.client('s1')?.capabilities).toEqual(editorCaps)
+    expect(socket.lastControl()).toEqual({
+      type: 'admitted',
+      capabilities: editorCaps,
+    })
+    room.remove('s1')
+  })
+
+  it('marks verdicts stale on a publication hint instead of dropping them', async () => {
+    const verifier = makeVerifier({ 'user-1': editorCaps })
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+    await room.admit(socket, await ticketFor('user-1', editorCaps))
+    expect(verdictsOf(room).get('user-1')?.at).toBe(500_000)
+
+    // A save means every cached verdict must be re-checked, but the entry
+    // itself stays behind as the fallback for a check that cannot complete.
+    room.receive('s1', encodeControlMessage({ type: 'publication' }))
+    expect(verdictsOf(room).get('user-1')?.at).toBe(0)
+    await settle()
+    room.remove('s1')
+  })
+})
+
+describe('DocumentRoom revalidation traffic', () => {
+  it('drops cached verdicts for users no longer in the room', async () => {
+    const verifier = makeVerifier({ a: editorCaps, b: editorCaps })
+    const sockets: FakeSocket[] = []
+    const room = await admittedRoom(verifier, sockets, [
+      { id: 'a', userId: 'a', capabilities: editorCaps },
+      { id: 'b', userId: 'b', capabilities: editorCaps },
     ])
+    expect([...verdictsOf(room).keys()].sort()).toEqual(['a', 'b'])
+
+    room.remove('b')
+    await room.revalidate()
+
+    // The cache must not grow for the life of the object.
+    expect([...verdictsOf(room).keys()]).toEqual(['a'])
+    room.remove('a')
+  })
+
+  it('ignores a publication hint from a view-only client', async () => {
+    let now = 500_000
+    const verifier = makeVerifier({ 'user-1': viewerCaps })
+    const room = new DocumentRoom({ fileId, secret, verifier, now: () => now })
+    const socket = new FakeSocket('s1')
+    await room.admit(socket, await ticketFor('user-1', viewerCaps))
+
+    const verify = vi.fn(async () => viewerCaps)
+    verifier.verify = verify
+    now += 31_000 // a pass started by the hint would have to re-check Drive
+    room.receive('s1', encodeControlMessage({ type: 'publication' }))
+    await settle()
+
+    // A viewer cannot publish, so its hint must not fan out into Drive calls.
+    expect(verify).not.toHaveBeenCalled()
+    room.remove('s1')
+  })
+
+  it('coalesces a burst of capability hints into one Drive check', async () => {
+    const verifier = makeVerifier({ 'user-1': editorCaps })
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+    await room.admit(socket, await ticketFor('user-1', editorCaps))
+    expect(verifier.calls).toHaveLength(1)
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const verify = vi.fn(async () => {
+      await gate
+      return editorCaps
+    })
+    verifier.verify = verify
+    for (let index = 0; index < 5; index++)
+      room.receive(
+        's1',
+        encodeControlMessage({
+          type: 'capabilities',
+          capabilities: editorCaps,
+        }),
+      )
+
+    // The first hint owns the Drive call; the rest join it.
+    expect(verify).toHaveBeenCalledTimes(1)
+    release()
+    await settle()
+    expect(verify).toHaveBeenCalledTimes(1)
+
+    // The guard is released, so a later hint checks Drive again.
+    room.receive(
+      's1',
+      encodeControlMessage({ type: 'capabilities', capabilities: editorCaps }),
+    )
+    await settle()
+    expect(verify).toHaveBeenCalledTimes(2)
+    room.remove('s1')
+  })
+})
+
+describe('DocumentRoom frame handling', () => {
+  it('drops truncated binary frames instead of throwing', async () => {
+    const verifier = makeVerifier({ 'user-1': editorCaps })
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+    await room.admit(socket, await ticketFor('user-1', editorCaps))
+    const sentBefore = socket.sent.length
+
+    // A message type with no body, and a length prefix that runs past the end.
+    expect(() => room.receive('s1', new Uint8Array([0]))).not.toThrow()
+    expect(() => room.receive('s1', new Uint8Array([2]))).not.toThrow()
+    expect(() => room.receive('s1', new Uint8Array([2, 255]))).not.toThrow()
+    expect(() =>
+      room.receive('s1', new Uint8Array([1, 255, 255, 255, 255, 7])),
+    ).not.toThrow()
+
+    expect(socket.sent).toHaveLength(sentBefore)
+    expect(room.clientCount()).toBe(1)
     room.remove('s1')
   })
 })

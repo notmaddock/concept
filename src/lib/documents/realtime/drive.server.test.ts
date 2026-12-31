@@ -108,6 +108,58 @@ describe('fetchDriveCapabilities', () => {
     ).resolves.toBeUndefined()
   })
 
+  it('resolves undefined on a 403 for insufficientFilePermissions', async () => {
+    stubFetch(403, {
+      error: {
+        code: 403,
+        errors: [
+          { reason: 'insufficientFilePermissions', message: 'no access' },
+        ],
+      },
+    })
+    await expect(
+      fetchDriveCapabilities('file-1', 'token-1'),
+    ).resolves.toBeUndefined()
+  })
+
+  it.each([
+    'userRateLimitExceeded',
+    'rateLimitExceeded',
+    'dailyLimitExceeded',
+    'sharingRateLimitExceeded',
+  ])('throws on a 403 that reports %s', async (reason) => {
+    stubFetch(403, { error: { code: 403, errors: [{ reason }] } })
+    await expect(fetchDriveCapabilities('file-1', 'token-1')).rejects.toThrow(
+      `Drive files.get was rate limited with status 403 (${reason}).`,
+    )
+  })
+
+  it('throws when a 403 reports a rate limit among other reasons', async () => {
+    stubFetch(403, {
+      error: {
+        errors: [
+          { reason: 'insufficientFilePermissions' },
+          { reason: 'rateLimitExceeded' },
+        ],
+      },
+    })
+    await expect(fetchDriveCapabilities('file-1', 'token-1')).rejects.toThrow(
+      'Drive files.get was rate limited with status 403 (rateLimitExceeded).',
+    )
+  })
+
+  it('treats a 403 with a non-JSON body as no access', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response('<html>forbidden</html>', { status: 403 }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(
+      fetchDriveCapabilities('file-1', 'token-1'),
+    ).resolves.toBeUndefined()
+  })
+
   it('throws on other error statuses', async () => {
     stubFetch(500)
     await expect(fetchDriveCapabilities('file-1', 'token-1')).rejects.toThrow(
@@ -144,6 +196,16 @@ describe('createDriveVerifier', () => {
     const verifier = createDriveVerifier(env, origin)
     await expect(verifier.verify('file-1', 'user-1')).rejects.toThrow(
       'Drive files.get failed with status 500.',
+    )
+    expect(clearToken).not.toHaveBeenCalled()
+  })
+
+  it('rejects a 403 rate limit instead of reporting no access', async () => {
+    stubFetch(403, { error: { errors: [{ reason: 'userRateLimitExceeded' }] } })
+    const verifier = createDriveVerifier(env, origin)
+    // Reporting undefined here would revoke every client over a quota blip.
+    await expect(verifier.verify('file-1', 'user-1')).rejects.toThrow(
+      'Drive files.get was rate limited with status 403 (userRateLimitExceeded).',
     )
     expect(clearToken).not.toHaveBeenCalled()
   })

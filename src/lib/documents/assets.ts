@@ -59,7 +59,14 @@ export function isAssetId(value: unknown): value is AssetId {
 export async function assetId(
   bytes: Uint8Array | ArrayBuffer,
 ): Promise<AssetId> {
-  const input = bytes instanceof Uint8Array ? new Uint8Array(bytes) : bytes
+  // WebCrypto reads the exact view, so hash it in place. Only a
+  // SharedArrayBuffer-backed view needs a copy before it can be passed on.
+  const input =
+    bytes instanceof Uint8Array &&
+    typeof SharedArrayBuffer !== 'undefined' &&
+    bytes.buffer instanceof SharedArrayBuffer
+      ? new Uint8Array(bytes)
+      : (bytes as Uint8Array<ArrayBuffer> | ArrayBuffer)
   const digest = await crypto.subtle.digest('SHA-256', input)
   return `sha256:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}` as AssetId
 }

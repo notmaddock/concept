@@ -42,8 +42,9 @@ export function DocumentThemePlugin({
       publishDocumentTheme(documentId, id)
 
       const root = document.documentElement
-      root.dataset.documentTheme = id
-      root.style.colorScheme = colorScheme
+      if (root.dataset.documentTheme !== id) root.dataset.documentTheme = id
+      if (root.style.colorScheme !== colorScheme)
+        root.style.colorScheme = colorScheme
       const paletteKey = `${id}:${mode}`
       if (paletteKey !== appliedPaletteKey) {
         const nextNames = new Set(Object.keys(palette))
@@ -70,11 +71,14 @@ export function DocumentThemePlugin({
         appliedSheet = sheet
       }
       if (sheet) {
-        sheet.style.background = sheetBackground ?? ''
-        sheet.style.setProperty(
-          '--document-page-background',
-          sheetBackground ?? '',
+        const background = sheetBackground ?? ''
+        if (sheet.style.background !== background)
+          sheet.style.background = background
+        if (
+          sheet.style.getPropertyValue('--document-page-background') !==
+          background
         )
+          sheet.style.setProperty('--document-page-background', background)
       }
     }
 

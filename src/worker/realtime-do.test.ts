@@ -530,6 +530,28 @@ describe('DocumentRealtimeDO capability persistence', () => {
       capabilities: editorCaps,
     })
   })
+
+  it('does not treat a publication hint from a view-only client as activity', async () => {
+    const viewOnlyCaps = { view: true, edit: false, comment: false }
+    verifyState.result = viewOnlyCaps
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest(await ticketFor('u1', viewOnlyCaps)))
+
+    vi.setSystemTime(Date.now() + realtimePolicy.idleAfterMs + 1)
+    await harness.runAlarm(doInstance)
+    const armed = harness.alarmAt()
+    expect(armed).toBe(Date.now() + realtimePolicy.idleRevalidationIntervalMs)
+
+    const [socket] = harness.sockets
+    // A viewer cannot publish, so its hint must not pull the room back to the
+    // fast revalidation cadence.
+    await doInstance.webSocketMessage(
+      socket as never,
+      encodeControlMessage({ type: 'publication' }),
+    )
+    expect(harness.alarmAt()).toBe(armed)
+  })
 })
 
 describe('DocumentRealtimeDO diagnostics', () => {

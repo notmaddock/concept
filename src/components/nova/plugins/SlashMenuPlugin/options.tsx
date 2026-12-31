@@ -18,7 +18,7 @@ import { MenuOption } from '@lexical/react/LexicalMenuOption'
 import { $createHeadingNode, $createQuoteNode } from '@lexical/rich-text'
 import { $setBlocksType } from '@lexical/selection'
 import { $createParagraphNode, $getSelection, $isRangeSelection } from 'lexical'
-import type { LexicalEditor } from 'lexical'
+import type { ElementNode, LexicalEditor } from 'lexical'
 import {
   CodeIcon,
   Heading1Icon,
@@ -79,6 +79,22 @@ const categories = {
   MEDIA: 'Media',
 }
 
+function setBlock(
+  editor: LexicalEditor,
+  create: () => ElementNode,
+  copyProperties = false,
+) {
+  editor.update(() => {
+    const selection = $getSelection()
+    if (!$isRangeSelection(selection)) return
+    $setBlocksType(
+      selection,
+      create,
+      copyProperties ? $copyBlockProperties : undefined,
+    )
+  })
+}
+
 export function getBlockOptions(
   editor: LexicalEditor,
   imagesEnabled = false,
@@ -89,64 +105,28 @@ export function getBlockOptions(
       icon: <PilcrowIcon />,
       category: categories.TEXT,
       keywords: ['paragraph', 'text', 'p', 'normal'],
-      onSelect: () =>
-        editor.update(() => {
-          const selection = $getSelection()
-          if ($isRangeSelection(selection)) {
-            $setBlocksType(selection, () => $createParagraphNode())
-          }
-        }),
+      onSelect: () => setBlock(editor, () => $createParagraphNode()),
     }),
     new BlockOption('heading-1', {
       title: 'Heading 1',
       category: categories.TEXT,
       icon: <Heading1Icon />,
       keywords: ['heading', 'title', 'h1'],
-      onSelect: () =>
-        editor.update(() => {
-          const selection = $getSelection()
-          if ($isRangeSelection(selection)) {
-            $setBlocksType(
-              selection,
-              () => $createHeadingNode('h1'),
-              $copyBlockProperties,
-            )
-          }
-        }),
+      onSelect: () => setBlock(editor, () => $createHeadingNode('h1'), true),
     }),
     new BlockOption('heading-2', {
       title: 'Heading 2',
       icon: <Heading2Icon />,
       category: categories.TEXT,
       keywords: ['heading', 'subtitle', 'h2'],
-      onSelect: () =>
-        editor.update(() => {
-          const selection = $getSelection()
-          if ($isRangeSelection(selection)) {
-            $setBlocksType(
-              selection,
-              () => $createHeadingNode('h2'),
-              $copyBlockProperties,
-            )
-          }
-        }),
+      onSelect: () => setBlock(editor, () => $createHeadingNode('h2'), true),
     }),
     new BlockOption('heading-3', {
       title: 'Heading 3',
       icon: <Heading3Icon />,
       category: categories.TEXT,
       keywords: ['heading', 'h3'],
-      onSelect: () =>
-        editor.update(() => {
-          const selection = $getSelection()
-          if ($isRangeSelection(selection)) {
-            $setBlocksType(
-              selection,
-              () => $createHeadingNode('h3'),
-              $copyBlockProperties,
-            )
-          }
-        }),
+      onSelect: () => setBlock(editor, () => $createHeadingNode('h3'), true),
     }),
     new BlockOption('list-bullet', {
       title: 'Bulleted list',
@@ -178,13 +158,7 @@ export function getBlockOptions(
       icon: <QuoteIcon />,
       category: categories.BLOCKS,
       keywords: ['quote', 'blockquote'],
-      onSelect: () =>
-        editor.update(() => {
-          const selection = $getSelection()
-          if ($isRangeSelection(selection)) {
-            $setBlocksType(selection, () => $createQuoteNode())
-          }
-        }),
+      onSelect: () => setBlock(editor, () => $createQuoteNode()),
     }),
     new BlockOption('code', {
       title: 'Code block',

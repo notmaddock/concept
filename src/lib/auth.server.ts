@@ -1,7 +1,13 @@
 import { betterAuth } from 'better-auth'
 import { oAuthProxy } from 'better-auth/plugins/oauth-proxy'
 
-export function createAuth(bindings: Cloudflare.Env, origin: string) {
+function stripIdToken<TAccount extends { idToken?: unknown }>(
+  account: TAccount,
+) {
+  return Promise.resolve({ data: { ...account, idToken: null } })
+}
+
+function buildAuth(bindings: Cloudflare.Env, origin: string) {
   return betterAuth({
     appName: 'Concept',
     baseURL: origin,
@@ -27,12 +33,10 @@ export function createAuth(bindings: Cloudflare.Env, origin: string) {
     databaseHooks: {
       account: {
         create: {
-          before: (account) =>
-            Promise.resolve({ data: { ...account, idToken: null } }),
+          before: stripIdToken,
         },
         update: {
-          before: (account) =>
-            Promise.resolve({ data: { ...account, idToken: null } }),
+          before: stripIdToken,
         },
       },
     },
@@ -46,4 +50,22 @@ export function createAuth(bindings: Cloudflare.Env, origin: string) {
   })
 }
 
-export type ServerAuth = ReturnType<typeof createAuth>
+export type ServerAuth = ReturnType<typeof buildAuth>
+
+const authCache = new WeakMap<Cloudflare.Env, Map<string, ServerAuth>>()
+
+export function createAuth(
+  bindings: Cloudflare.Env,
+  origin: string,
+): ServerAuth {
+  let byOrigin = authCache.get(bindings)
+  if (!byOrigin) {
+    byOrigin = new Map()
+    authCache.set(bindings, byOrigin)
+  }
+  const cached = byOrigin.get(origin)
+  if (cached) return cached
+  const auth = buildAuth(bindings, origin)
+  byOrigin.set(origin, auth)
+  return auth
+}

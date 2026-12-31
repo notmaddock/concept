@@ -44,13 +44,21 @@ function parseIds(value: unknown): Array<string> {
   })
 }
 
+// Resource keys travel in a request header as `id/key` pairs, so anything that
+// is not a plain Drive identifier is dropped before it can reach the API.
+const validDriveIdentifier = /^[A-Za-z0-9_-]{1,200}$/
+
 function parseResourceKeys(value: unknown): Record<string, string> {
   const keys = record(value)
   if (!keys) return {}
   return Object.fromEntries(
     Object.entries(keys).flatMap(([id, key]) => {
       const resourceKey = nonEmptyString(key)
-      return id && resourceKey ? [[id, resourceKey]] : []
+      return resourceKey &&
+        validDriveIdentifier.test(id) &&
+        validDriveIdentifier.test(resourceKey)
+        ? [[id, resourceKey]]
+        : []
     }),
   )
 }

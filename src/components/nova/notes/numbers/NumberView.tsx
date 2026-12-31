@@ -118,7 +118,7 @@ function Curve({ note, preview }: { note: Plot; preview: boolean }) {
             </label>
           )}
           <Listen
-            key={[note.formula, note.xmin, note.xmax, parameter].join(':')}
+            key={[note.formula, note.xmin, note.xmax].join(':')}
             curve={curve}
           />
         </div>

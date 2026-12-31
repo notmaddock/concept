@@ -48,30 +48,34 @@ export function linkAttributes(url: string): { target?: string; rel?: string } {
     : {}
 }
 
-export function $applyLinkPolicyToNode(node: LexicalNode) {
-  if (!$isLinkNode(node)) return
+export function $applyLinkPolicyToNode(node: LexicalNode): string | null {
+  if (!$isLinkNode(node)) return null
   const normalized = normalizeLinkUrl(node.getURL())
-  if (!normalized) return
+  if (!normalized) return null
   if (node.getURL() !== normalized) {
     node.setURL(normalized)
   }
-  if (!isExternalLink(normalized)) return
+  // normalizeLinkUrl validates the scheme with URL but keeps the candidate
+  // verbatim, so the scheme can be uppercase (HTTPS://) or slash-less
+  // (http:/example.com). Match it case-insensitively like isExternalLink
+  // instead of re-parsing the URL just to read its scheme.
+  if (!/^https?:/i.test(normalized)) return normalized
   if (node.getTarget() !== '_blank') node.setTarget('_blank')
   const tokens = (node.getRel() ?? '').split(/\s+/).filter(Boolean)
-  if (externalRel.every((token) => tokens.includes(token))) return
-  node.setRel([...new Set([...tokens, ...externalRel])].join(' '))
+  if (!externalRel.every((token) => tokens.includes(token)))
+    node.setRel([...new Set([...tokens, ...externalRel])].join(' '))
+  return normalized
 }
 
 export function $applyLinkPolicy() {
   const visit = (node: LexicalNode) => {
     if ($isLinkNode(node)) {
-      if (!normalizeLinkUrl(node.getURL())) {
+      if (!$applyLinkPolicyToNode(node)) {
         const children = node.getChildren()
         for (const child of children) node.insertBefore(child)
         node.remove()
         return
       }
-      $applyLinkPolicyToNode(node)
     }
     if ($isElementNode(node)) node.getChildren().forEach(visit)
   }

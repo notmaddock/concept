@@ -9,12 +9,14 @@ import {
 } from 'lexical'
 import type { NodeKey } from 'lexical'
 import { createYjsBinding, syncLexicalUpdateToYjs } from '@lexical/yjs'
-import { Doc, encodeStateAsUpdate } from 'yjs'
+import { Doc, encodeStateAsUpdate, XmlText } from 'yjs'
 import { LocalProvider } from './local-provider'
 import {
   assetReferenceField,
   captureDocument,
   collectReferences,
+  collectReferencesFromDoc,
+  DocumentNestingError,
   registerAssetReferenceCollector,
 } from './references'
 import type { AssetId } from './assets'
@@ -98,6 +100,7 @@ it('discovers typed asset fields from actual Lexical binding-generated snapshots
       },
       { discrete: true },
     )
+    expect(collectReferencesFromDoc(doc)).toEqual([id])
     const captured = captureDocument(doc, 'Frozen')
     expect([...captured.requiredAssets]).toEqual([id])
     editor.update(
@@ -116,4 +119,17 @@ it('discovers typed asset fields from actual Lexical binding-generated snapshots
     provider.destroy()
     doc.destroy()
   }
+})
+
+it('rejects updates nested past the traversal depth limit instead of overflowing the stack', () => {
+  const doc = new Doc()
+  let parent = doc.get('root', XmlText)
+  for (let depth = 0; depth < 300; depth++) {
+    const child = new XmlText()
+    parent.insertEmbed(0, child)
+    parent = child
+  }
+  const update = encodeStateAsUpdate(doc)
+  doc.destroy()
+  expect(() => collectReferences(update)).toThrow(DocumentNestingError)
 })

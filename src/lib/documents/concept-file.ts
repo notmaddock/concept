@@ -109,7 +109,7 @@ export async function importConcept(
       recoveryMissingAssets: missingAssets,
     }))
   } catch (error) {
-    await session.destroy()
+    // Deletion closes the staged session before removing its content.
     await localDocumentStorage.delete(created.id)
     throw error
   } finally {

@@ -868,7 +868,8 @@ it('polls for a reference received while view-only without attempting a publicat
       ...published,
       content: await packageBytes(remote, [arriving]),
     })
-    await vi.advanceTimersByTimeAsync(assetRetryPolicy.initialMs)
+    // Account for the debounced missing-asset check (1500ms) before the poll timer.
+    await vi.advanceTimersByTimeAsync(2000 + assetRetryPolicy.initialMs)
     await session.sync()
     expect(read).toHaveBeenCalledTimes(2)
     expect(records.has(arriving.descriptor.id)).toBe(true)

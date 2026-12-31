@@ -122,6 +122,7 @@ export function DocumentMenu({
   onOpenChange,
   onMouseEnter,
   label,
+  wide = false,
   items,
 }: {
   disabled: boolean
@@ -131,6 +132,7 @@ export function DocumentMenu({
   onOpenChange: (open: boolean) => void
   onMouseEnter: () => void
   label: string
+  wide?: boolean
   items: NavigationMenuItem[]
 }) {
   const actionOwnsFocus = useRef(false)
@@ -159,7 +161,7 @@ export function DocumentMenu({
         align="start"
         // Returning focus during a switch can reopen the menu being closed.
         finalFocus={() => !actionOwnsFocus.current && restoreFocus}
-        className={`${label === 'Edit' || label === 'Format' ? 'w-80 p-1' : documentMenuContentClassName} max-w-[calc(100vw-1rem)] ${instant ? 'data-open:animate-none data-closed:animate-none' : ''}`}
+        className={`${wide ? 'w-80 p-1' : documentMenuContentClassName} max-w-[calc(100vw-1rem)] ${instant ? 'data-open:animate-none data-closed:animate-none' : ''}`}
       >
         {items.length > 0 ? (
           <MenuItems

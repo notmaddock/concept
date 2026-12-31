@@ -216,6 +216,20 @@ function openDocument(id: string, doc: Doc): DocumentPersistence {
     if (closed) throw new Error('Document closed')
   }
   let started = false
+  let cleaning: Promise<void> | undefined
+  const doCleanup = async () => {
+    void contentLock.finally(() => releaseContentLock?.()).catch(() => {})
+    releaseContentLock?.()
+    await contentLockReleased.catch(() => {})
+    detachAssets()
+    assets.close()
+    sessions.delete(session)
+    if (sessions.size === 0 && activeSessions.get(id) === sessions)
+      activeSessions.delete(id)
+  }
+  // A concurrent destroy() awaits the cleanup already in flight instead of
+  // returning while contentLockReleased is still pending.
+  const cleanup = () => (cleaning ??= doCleanup())
   const whenSynced = withDocumentLock(id, async () => {
     started = true
     ensureOpen()
@@ -242,13 +256,7 @@ function openDocument(id: string, doc: Doc): DocumentPersistence {
     }
   })
   void whenSynced.catch(() => {
-    void contentLock.finally(() => releaseContentLock?.()).catch(() => {})
-    releaseContentLock?.()
-    detachAssets()
-    assets.close()
-    sessions.delete(session)
-    if (sessions.size === 0 && activeSessions.get(id) === sessions)
-      activeSessions.delete(id)
+    void cleanup()
   })
   const session: LocalSession = {
     whenSynced,
@@ -298,24 +306,13 @@ function openDocument(id: string, doc: Doc): DocumentPersistence {
     },
     destroy() {
       closed = true
-      detachAssets()
-      assets.close()
       closing ??= (
         started
           ? whenSynced.catch(() => {}).then(() => persistence?.destroy())
           : Promise.resolve()
       )
         .then(() => {})
-        .finally(async () => {
-          void contentLock.finally(() => releaseContentLock?.()).catch(() => {})
-          releaseContentLock?.()
-          await contentLockReleased.catch(() => {})
-          detachAssets()
-          assets.close()
-          sessions.delete(session)
-          if (sessions.size === 0 && activeSessions.get(id) === sessions)
-            activeSessions.delete(id)
-        })
+        .finally(cleanup)
       return closing
     },
   }

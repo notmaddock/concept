@@ -47,8 +47,10 @@ export async function captureSnapshot(
     const available = new Set(descriptors.map((descriptor) => descriptor.id))
     const missing = [...requiredIds].filter((id) => !available.has(id))
     const assets: PackageAsset[] = []
-    await Promise.all(
-      descriptors.map(async (descriptor) => {
+    let next = 0
+    const worker = async () => {
+      while (next < descriptors.length) {
+        const descriptor = descriptors[next++]
         const blob = await repository!.get(descriptor.id)
         if (!blob) {
           if (requiredIds.has(descriptor.id)) {
@@ -57,7 +59,10 @@ export async function captureSnapshot(
         } else {
           assets.push({ descriptor, blob })
         }
-      }),
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(8, descriptors.length) }, () => worker()),
     )
     if (missing.length) {
       const error = new IncompleteAssetsError(Array.from(new Set(missing)))

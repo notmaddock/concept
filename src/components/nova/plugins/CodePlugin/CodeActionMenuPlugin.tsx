@@ -267,15 +267,10 @@ export function CodeActionMenuPlugin({
 
   if (!active) return null
 
-  const normalizedLanguage =
+  const selectedLanguage =
     active.language === NO_LANGUAGE
       ? NO_LANGUAGE
-      : normalizeCodeLanguage(active.language)
-  const selectedLanguage = languageOptions.some(
-    (option) => option.value === normalizedLanguage,
-  )
-    ? normalizedLanguage
-    : NO_LANGUAGE
+      : normalizeCodeLanguage(active.language) || NO_LANGUAGE
   // Languages outside the bundled Prism subset (e.g. imported from Markdown)
   // stay selectable so changing the picker is a deliberate overwrite.
   const options = languageOptions.some(

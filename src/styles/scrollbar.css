@@ -1,4 +1,4 @@
-* {
+:root {
   scrollbar-width: thin;
   scrollbar-color: var(--color-accent) transparent;
 }

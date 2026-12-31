@@ -56,6 +56,27 @@ function $setLinkText(link: LinkNode, text: string) {
   else link.clear().append($createTextNode(content))
 }
 
+function $applyLinkValue(
+  link: LinkNode,
+  value: { url: string; text: string },
+  normalized: string,
+) {
+  const attributes = linkAttributes(normalized)
+  if ($isAutoLinkNode(link)) {
+    const replacement = $createLinkNode(normalized, attributes).append(
+      $createTextNode(value.text.trim() || normalized),
+    )
+    $setSelection(null)
+    link.replace(replacement)
+    replacement.selectEnd()
+    return
+  }
+  link.setURL(normalized)
+  link.setTarget(attributes.target ?? null)
+  link.setRel(attributes.rel ?? null)
+  $setLinkText(link, value.text)
+}
+
 type FloatingState = {
   key: string
   url: string
@@ -127,20 +148,8 @@ export function LinkPlugin() {
         }
         const attributes = linkAttributes(normalized)
         const link = $findLinkNode(selection)
-        if (link && $isAutoLinkNode(link)) {
-          const replacement = $createLinkNode(normalized, attributes).append(
-            $createTextNode(value.text.trim() || normalized),
-          )
-          $setSelection(null)
-          link.replace(replacement)
-          replacement.selectEnd()
-          return
-        }
         if (link) {
-          link.setURL(normalized)
-          link.setTarget(attributes.target ?? null)
-          link.setRel(attributes.rel ?? null)
-          $setLinkText(link, value.text)
+          $applyLinkValue(link, value, normalized)
           return
         }
         if (!selection.isCollapsed()) {
@@ -217,20 +226,7 @@ export function LinkPlugin() {
       editor.update(() => {
         const node = $getNodeByKey(key)
         if (!$isLinkNode(node)) return
-        const attributes = linkAttributes(normalized)
-        if ($isAutoLinkNode(node)) {
-          const replacement = $createLinkNode(normalized, attributes).append(
-            $createTextNode(value.text.trim() || normalized),
-          )
-          $setSelection(null)
-          node.replace(replacement)
-          replacement.selectEnd()
-          return
-        }
-        node.setURL(normalized)
-        node.setTarget(attributes.target ?? null)
-        node.setRel(attributes.rel ?? null)
-        $setLinkText(node, value.text)
+        $applyLinkValue(node, value, normalized)
       })
       return true
     },

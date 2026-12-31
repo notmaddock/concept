@@ -87,7 +87,11 @@ function useTypography(editor: LexicalEditor) {
           .filter(
             (node) => $isTextNode(node) && node.getTextContent().length > 0,
           )
-        const styles = nodes
+        const sampled =
+          nodes.length > 40
+            ? [...nodes.slice(0, 20), ...nodes.slice(-20)]
+            : nodes
+        const styles = sampled
           .map((node) => editor.getElementByKey(node.getKey()))
           .filter((element): element is HTMLElement => element !== null)
           .map((element) => getComputedStyle(element))

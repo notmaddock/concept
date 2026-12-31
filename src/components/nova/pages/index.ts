@@ -12,9 +12,11 @@ export {
 export { $createPageNode, $isPageNode, PageNode } from './PageNode'
 export {
   applyPageLayout,
+  clearPageCssVars,
   formatPx,
   mmToPx,
   pageBoxPx,
+  setPageCssVars,
   PAGELESS_CONTENT_PADDING,
   PAGELESS_MAX_WIDTH,
   PAGELESS_PLACEHOLDER_LEFT,

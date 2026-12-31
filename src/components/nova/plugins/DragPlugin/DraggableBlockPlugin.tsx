@@ -91,16 +91,6 @@ export function $getDragContainer(target: Node | null): ElementNode {
   return root
 }
 
-function getTopLevelNodeKeys(
-  editor: LexicalEditor,
-  event: MouseEvent,
-): string[] {
-  const target = getComposedEventTarget(event)
-  return editor.read('latest', () =>
-    $getDragContainer(target instanceof Node ? target : null).getChildrenKeys(),
-  )
-}
-
 function restoreEditorFocus(
   editor: LexicalEditor,
   rootElement: HTMLElement,
@@ -156,11 +146,15 @@ function getBlockElement(
   useEdgeAsDefault = false,
 ): HTMLElement | null {
   const anchorElementRect = anchorElem.getBoundingClientRect()
-  const topLevelNodeKeys = getTopLevelNodeKeys(editor, event)
+  const target = getComposedEventTarget(event)
 
   let blockElem: HTMLElement | null = null
 
   editor.read('latest', () => {
+    const topLevelNodeKeys = $getDragContainer(
+      target instanceof Node ? target : null,
+    ).getChildrenKeys()
+
     if (useEdgeAsDefault) {
       const [firstNode, lastNode] = [
         editor.getElementByKey(topLevelNodeKeys[0]),
@@ -359,7 +353,14 @@ function useDraggableBlockMenu(
   )
 
   useEffect(() => {
-    function onMouseMove(event: MouseEvent) {
+    if (!isEditable || scrollerElem == null) {
+      return
+    }
+
+    let frame: number | null = null
+    let pending: MouseEvent | null = null
+
+    function updateDraggableBlock(event: MouseEvent) {
       const target = getComposedEventTarget(event)
       if (!isHTMLElement(target)) {
         setDraggableBlockElem(null)
@@ -370,27 +371,48 @@ function useDraggableBlockMenu(
         return
       }
 
-      const _draggableBlockElem = getBlockElement(
-        anchorElem,
-        editor,
-        event,
-        prevIndexRef,
+      setDraggableBlockElem(
+        getBlockElement(anchorElem, editor, event, prevIndexRef),
       )
+    }
 
-      setDraggableBlockElem(_draggableBlockElem)
+    // Pointer moves arrive faster than a layout measurement can settle, so
+    // only the newest event of a frame is measured.
+    function onMouseMove(event: MouseEvent) {
+      pending = event
+      if (frame !== null) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        const latest = pending
+        pending = null
+        if (latest !== null) updateDraggableBlock(latest)
+      })
     }
 
     function onMouseLeave() {
+      pending = null
       setDraggableBlockElem(null)
     }
 
-    if (scrollerElem != null) {
-      return registerEventListeners(scrollerElem, {
-        mouseleave: onMouseLeave,
-        mousemove: onMouseMove,
-      })
+    const unregister = registerEventListeners(scrollerElem, {
+      mouseleave: onMouseLeave,
+      mousemove: onMouseMove,
+    })
+    return () => {
+      unregister()
+      if (frame !== null) {
+        cancelAnimationFrame(frame)
+        frame = null
+      }
     }
-  }, [scrollerElem, anchorElem, editor, isOnMenu, setDraggableBlockElem])
+  }, [
+    scrollerElem,
+    anchorElem,
+    editor,
+    isEditable,
+    isOnMenu,
+    setDraggableBlockElem,
+  ])
 
   useEffect(() => {
     const zoomLevel = calculateZoomLevel(editor.getRootElement(), true)

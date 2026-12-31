@@ -1,6 +1,5 @@
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext'
 import { $isCodeNode } from '@lexical/code'
-import { $isLinkNode } from '@lexical/link'
 import { $findMatchingParent } from '@lexical/utils'
 import {
   $getSelection,
@@ -18,6 +17,7 @@ import {
   SELECTION_CHANGE_COMMAND,
 } from 'lexical'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { $isActiveLink } from '../LinkPlugin/link-selection'
 import { getDOMRangeRect, getSelectedNode } from '../../utils'
 import type { FormatState, PositionRect } from './types'
 
@@ -61,6 +61,50 @@ function getNearestScrollContainer(node: Node | null): HTMLElement | null {
   }
 
   return null
+}
+
+// Walk from the selection anchor up to (but not including) the editor root to
+// find inner scrollable containers such as .concept-table-scroll. These are
+// resolved per selection since the anchor moves between blocks.
+function getInnerScrollContainer(
+  anchorNode: Node | null,
+  rootElement: HTMLElement,
+): HTMLElement | null {
+  let current: HTMLElement | null =
+    anchorNode instanceof HTMLElement
+      ? anchorNode
+      : (anchorNode?.parentElement ?? null)
+
+  while (current && current !== rootElement) {
+    const win = current.ownerDocument.defaultView ?? window
+    if (typeof win.getComputedStyle === 'function') {
+      const style = win.getComputedStyle(current)
+      if (
+        /(auto|scroll|overlay)/.test(
+          `${style.overflow}${style.overflowY}${style.overflowX}`,
+        )
+      ) {
+        return current
+      }
+    }
+    current = current.parentElement
+  }
+
+  return null
+}
+
+// The scroll container of an editor root only changes when layout does, so it
+// is cached per root and re-resolved on resize instead of per selection.
+let scrollContainerCache = new WeakMap<HTMLElement, HTMLElement | null>()
+
+function getCachedScrollContainer(
+  rootElement: HTMLElement,
+): HTMLElement | null {
+  const cached = scrollContainerCache.get(rootElement)
+  if (cached !== undefined) return cached
+  const container = getNearestScrollContainer(rootElement)
+  scrollContainerCache.set(rootElement, container)
+  return container
 }
 
 export function FloatingTextFormatToolbarPlugin() {
@@ -158,9 +202,9 @@ export function FloatingTextFormatToolbarPlugin() {
       let clipBottom = win.innerHeight
       let clipRight = win.innerWidth
 
-      const scrollContainer = getNearestScrollContainer(
-        points.anchorNode ?? rootElement,
-      )
+      const scrollContainer =
+        getInnerScrollContainer(points.anchorNode, rootElement) ??
+        getCachedScrollContainer(rootElement)
       if (scrollContainer) {
         const containerRect = scrollContainer.getBoundingClientRect()
         clipTop = Math.max(clipTop, containerRect.top)
@@ -194,8 +238,8 @@ export function FloatingTextFormatToolbarPlugin() {
         isSubscript: selection.hasFormat('subscript'),
         isSuperscript: selection.hasFormat('superscript'),
         isLink:
-          $isLinkNode(node) ||
-          $isLinkNode($findMatchingParent(node, $isLinkNode)),
+          $isActiveLink(node) ||
+          $isActiveLink($findMatchingParent(node, $isActiveLink)),
       }
       setFormatState((current) =>
         (Object.keys(nextFormatState) as (keyof FormatState)[]).every(
@@ -272,7 +316,10 @@ export function FloatingTextFormatToolbarPlugin() {
         },
         true,
       ),
-      registerEventListener(window, 'resize', scheduleUpdate),
+      registerEventListener(window, 'resize', () => {
+        scrollContainerCache = new WeakMap()
+        scheduleUpdate()
+      }),
       registerEventListener(window, 'scroll', scheduleUpdate, {
         capture: true,
         passive: true,

@@ -19,26 +19,37 @@ export function $setDocumentTheme(id: string) {
 }
 
 const themes = new Map<string, string>()
-const listeners = createListenerSet()
+const listeners = new Map<string, ReturnType<typeof createListenerSet>>()
 
 export function getDocumentTheme(id: string) {
   return themes.get(id) ?? DEFAULT_DOCUMENT_THEME_ID
 }
 
-export function subscribeDocumentTheme(_id: string, listener: () => void) {
-  return listeners.subscribe(listener)
+export function subscribeDocumentTheme(id: string, listener: () => void) {
+  let set = listeners.get(id)
+  if (!set) {
+    set = createListenerSet()
+    listeners.set(id, set)
+  }
+  const unsubscribe = set.subscribe(listener)
+  return () => {
+    unsubscribe()
+    // A listener that unsubscribes twice would otherwise delete the set that
+    // replaced this one, silencing every later subscriber for the document.
+    if (set.size === 0 && listeners.get(id) === set) listeners.delete(id)
+  }
 }
 
-function notify() {
-  listeners.notify()
+function notify(id: string) {
+  listeners.get(id)?.notify()
 }
 
 export function publishDocumentTheme(id: string, themeId: string) {
   if (themes.get(id) === themeId) return
   themes.set(id, themeId)
-  notify()
+  notify(id)
 }
 
 export function clearDocumentTheme(id: string) {
-  if (themes.delete(id)) notify()
+  if (themes.delete(id)) notify(id)
 }

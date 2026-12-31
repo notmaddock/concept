@@ -12,7 +12,7 @@ import {
 } from '#/components/nova/outline/outline-html'
 import { columnLayoutExportCss } from '#/components/nova/columns/column-exports'
 
-export function exportHtml(editor: LexicalEditor, name: string) {
+export function exportHtmlDocument(editor: LexicalEditor, name: string) {
   const output = document.implementation.createHTMLDocument(name)
   output.documentElement.lang = 'en'
   const charset = output.createElement('meta')
@@ -97,5 +97,10 @@ ${notesCss}
     if (kept.length) element.className = kept.join(' ')
     else element.removeAttribute('class')
   })
+  return output
+}
+
+export function exportHtml(editor: LexicalEditor, name: string) {
+  const output = exportHtmlDocument(editor, name)
   return `<!doctype html>\n${output.documentElement.outerHTML}`
 }

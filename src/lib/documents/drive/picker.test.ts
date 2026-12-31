@@ -429,6 +429,17 @@ describe('openGooglePicker workflow', () => {
     await expect(result).resolves.toMatchObject({ id: 'uploaded' })
   })
 
+  it('tears the picker down when it cannot be shown', async () => {
+    const dispose = vi.fn()
+    Object.assign(mockPicker, { dispose })
+    mockPicker.setVisible.mockImplementationOnce(() => {
+      throw new Error('Cannot show picker')
+    })
+    await expect(openGooglePicker()).rejects.toThrow('Cannot show picker')
+    expect(mockPicker.setVisible).toHaveBeenLastCalledWith(false)
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
   it('rejects if picker construction fails', async () => {
     mockBuilder.build.mockImplementationOnce(() => {
       throw new Error('Picker initialization failed')

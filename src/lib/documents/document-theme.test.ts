@@ -7,6 +7,8 @@ import {
   $getDocumentTheme,
   $setDocumentTheme,
   documentThemeState,
+  publishDocumentTheme,
+  subscribeDocumentTheme,
 } from './document-theme'
 import {
   DEFAULT_DOCUMENT_THEME_ID,
@@ -102,6 +104,24 @@ describe('document theme state', () => {
     provider.destroy()
     doc.destroy()
     restored.destroy()
+  })
+})
+
+describe('document theme subscriptions', () => {
+  it('keeps a new listener set when a stale unsubscribe runs twice', () => {
+    const id = 'document-theme-stale-unsubscribe'
+    const stopFirst = subscribeDocumentTheme(id, () => {})
+    stopFirst()
+
+    const notified: string[] = []
+    const stopLive = subscribeDocumentTheme(id, () => notified.push('live'))
+    // React may replay a cleanup, so an already-run unsubscribe must not delete
+    // the set that replaced the empty one it belonged to.
+    stopFirst()
+
+    publishDocumentTheme(id, 'dusk')
+    expect(notified).toEqual(['live'])
+    stopLive()
   })
 })
 

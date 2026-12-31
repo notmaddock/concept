@@ -108,7 +108,6 @@ it('retries a download whose validator changed during reading', async () => {
     .mockResolvedValueOnce(metadata('"old"'))
     .mockResolvedValueOnce(new Response('old-content'))
     .mockResolvedValueOnce(metadata('"new"'))
-    .mockResolvedValueOnce(metadata('"new"'))
     .mockResolvedValueOnce(new Response('new-content'))
     .mockResolvedValueOnce(metadata('"new"'))
   await expect(readConceptFile('drive-id')).resolves.toEqual({
@@ -116,6 +115,13 @@ it('retries a download whose validator changed during reading', async () => {
     etag: '"new"',
     content: new TextEncoder().encode('new-content'),
   })
+  // The retry reuses the metadata the previous attempt already read instead of
+  // fetching the same validators again before downloading.
+  expect(fetchMock).toHaveBeenCalledTimes(5)
+  expect(String(fetchMock.mock.calls[2][0])).toContain('/drive/v2/files/')
+  expect(String(fetchMock.mock.calls[3][0])).toContain(
+    '/drive/v3/files/drive-id?alt=media',
+  )
 })
 
 it('reuses supplied metadata before download while verifying the final validator', async () => {
@@ -143,6 +149,7 @@ it('discards stale supplied metadata and reads fresh metadata on download retry'
   fetchMock
     .mockResolvedValueOnce(new Response('stale-content'))
     .mockResolvedValueOnce(metadata('"changed"'))
+    .mockResolvedValueOnce(new Response('changed-content'))
     .mockResolvedValueOnce(metadata('"fresh"'))
     .mockResolvedValueOnce(new Response('fresh-content'))
     .mockResolvedValueOnce(metadata('"fresh"'))
@@ -153,11 +160,12 @@ it('discards stale supplied metadata and reads fresh metadata on download retry'
     etag: '"fresh"',
     content: new TextEncoder().encode('fresh-content'),
   })
-  expect(fetchMock).toHaveBeenCalledTimes(5)
+  expect(fetchMock).toHaveBeenCalledTimes(6)
+  // Each retry downloads under the validator the previous attempt just read.
   expect(String(fetchMock.mock.calls[2][0])).toContain(
-    '/drive/v2/files/drive-id?fields=',
+    '/drive/v3/files/drive-id?alt=media',
   )
-  expect(String(fetchMock.mock.calls[3][0])).toContain(
+  expect(String(fetchMock.mock.calls[4][0])).toContain(
     '/drive/v3/files/drive-id?alt=media',
   )
 })
@@ -344,6 +352,41 @@ it('includes shared-drive files in library listings', async () => {
   const url = new URL(String(fetchMock.mock.calls[0][0]))
   expect(url.searchParams.get('supportsAllDrives')).toBe('true')
   expect(url.searchParams.get('includeItemsFromAllDrives')).toBe('true')
+  expect(url.searchParams.get('pageSize')).toBe('1000')
+})
+
+it('drops malformed Drive resource keys instead of letting them build a header', async () => {
+  fetchMock.mockResolvedValueOnce(metadata('"base"'))
+  await getFileMetadata('drive-id', undefined, 'key\r\nX-Injected: 1')
+  expect(
+    new Headers(fetchMock.mock.calls[0][1]?.headers).get(
+      'X-Goog-Drive-Resource-Keys',
+    ),
+  ).toBeNull()
+
+  fetchMock.mockResolvedValueOnce(metadata('"base"'))
+  await getFileMetadata('drive-id', undefined, 'k'.repeat(201))
+  expect(
+    new Headers(fetchMock.mock.calls[1][1]?.headers).get(
+      'X-Goog-Drive-Resource-Keys',
+    ),
+  ).toBeNull()
+
+  fetchMock.mockResolvedValueOnce(metadata('"next"'))
+  await updateConceptFile(
+    'drive-id',
+    'Test',
+    bytes('{}'),
+    '"base"',
+    undefined,
+    undefined,
+    'key,other-key',
+  )
+  expect(
+    new Headers(fetchMock.mock.calls[2][1]?.headers).get(
+      'X-Goog-Drive-Resource-Keys',
+    ),
+  ).toBeNull()
 })
 
 it('uploads exact binary media and changes the legacy MIME type in the same conditional write', async () => {
