@@ -34,7 +34,9 @@ export function subscribeDocumentTheme(id: string, listener: () => void) {
   const unsubscribe = set.subscribe(listener)
   return () => {
     unsubscribe()
-    if (set.size === 0) listeners.delete(id)
+    // A listener that unsubscribes twice would otherwise delete the set that
+    // replaced this one, silencing every later subscriber for the document.
+    if (set.size === 0 && listeners.get(id) === set) listeners.delete(id)
   }
 }
 
