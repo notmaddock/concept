@@ -16,16 +16,19 @@ import { packageLimits } from '../limits'
 import type { MarkdownWarning } from '../markdown-transformers'
 import { createHeadlessEditorSession } from '../headless-editor'
 
-const converters: Record<
-  ImportFormat,
-  () => Promise<
-    (content: string, editor: LexicalEditor) => MarkdownWarning[] | void
-  >
-> = {
+type ConverterFn = (
+  content: string | Document,
+  editor: LexicalEditor,
+) => MarkdownWarning[] | void
+
+const converters: Record<ImportFormat, () => Promise<ConverterFn>> = {
   markdown: async () => {
     // Deferred import to avoid bundling Markdown transformers during initial load
     const { convertMarkdown } = await import('./markdown')
-    return convertMarkdown
+    return (content, editor) => {
+      if (typeof content !== 'string') return
+      return convertMarkdown(content, editor)
+    }
   },
   html: async () => {
     // Deferred import to avoid bundling HTML import parser during initial load
@@ -33,7 +36,11 @@ const converters: Record<
     return convertHtml
   },
   text: async () => (content) => {
-    for (const line of content.replace(/\r\n?/g, '\n').split('\n'))
+    if (typeof content !== 'string') return
+    const lines = content.replace(/\r\n?/g, '\n').split('\n')
+    if (lines.length > imageTransferLimits.nodes)
+      throw new Error('Import file is too large.')
+    for (const line of lines)
       $getRoot().append($createParagraphNode().append($createTextNode(line)))
   },
 }
@@ -41,20 +48,21 @@ const converters: Record<
 async function prepareHtmlAssets(content: string) {
   const html = sanitizedHtml(content)
   const { images } = await prepareHtmlImages(html)
-  const assets: AssetRecord[] = []
-  for (const image of images) {
-    const descriptor = await describeAsset(image.blob)
-    assets.push({ descriptor, blob: image.blob })
-    image.element.setAttribute(
-      'data-concept-image-source',
-      JSON.stringify({
-        assetId: descriptor.id,
-        intrinsicWidth: image.intrinsicWidth,
-        intrinsicHeight: image.intrinsicHeight,
-      }),
-    )
-  }
-  return { content: html.body.innerHTML, assets }
+  const described = await Promise.all(
+    images.map(async (image) => {
+      const descriptor = await describeAsset(image.blob)
+      image.element.setAttribute(
+        'data-concept-image-source',
+        JSON.stringify({
+          assetId: descriptor.id,
+          intrinsicWidth: image.intrinsicWidth,
+          intrinsicHeight: image.intrinsicHeight,
+        }),
+      )
+      return { descriptor, blob: image.blob }
+    }),
+  )
+  return { content: html, assets: described }
 }
 
 export async function convertImport(file: File, format: ImportFormat) {

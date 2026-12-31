@@ -3,8 +3,11 @@ import { $getRoot, $insertNodes } from 'lexical'
 import type { LexicalEditor } from 'lexical'
 import { $applyLinkPolicy } from '../link-policy'
 
-export function convertHtml(content: string, editor: LexicalEditor) {
-  const html = new DOMParser().parseFromString(content, 'text/html')
+export function convertHtml(content: string | Document, editor: LexicalEditor) {
+  const html =
+    typeof content === 'string'
+      ? new DOMParser().parseFromString(content, 'text/html')
+      : content
   html
     .querySelectorAll('script,style,iframe,object,embed,template')
     .forEach((node) => node.remove())
