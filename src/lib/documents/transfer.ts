@@ -153,9 +153,8 @@ export const documentSources: Array<DocumentSource> = [
           initializeDocument(detached)
           source = detached
         }
-        let snapshot: NormalizedSnapshot | undefined
         try {
-          snapshot = await captureSnapshot(document.name, source)
+          const snapshot = await captureSnapshot(document.name, source)
           return {
             file: snapshot,
             filename: document.name,
@@ -166,15 +165,14 @@ export const documentSources: Array<DocumentSource> = [
         } catch (error) {
           if (error instanceof IncompleteAssetsError) {
             const fallbackSnapshot: NormalizedSnapshot =
-              snapshot ??
-              ('snapshot' in error && error.snapshot
+              'snapshot' in error && error.snapshot
                 ? (error.snapshot as NormalizedSnapshot)
                 : {
                     name: document.name.trim() || 'Untitled document',
                     update: encodeStateAsUpdate(source),
                     assets: [],
                     requiredFeatures: [],
-                  })
+                  }
             const size =
               fallbackSnapshot.update.byteLength +
               fallbackSnapshot.assets.reduce(
