@@ -55,10 +55,11 @@ export function $applyLinkPolicyToNode(node: LexicalNode): string | null {
   if (node.getURL() !== normalized) {
     node.setURL(normalized)
   }
-  // normalizeLinkUrl only returns allowlisted protocols, so a prefix check
-  // avoids re-parsing the URL just to read its scheme.
-  if (!normalized.startsWith('http://') && !normalized.startsWith('https://'))
-    return normalized
+  // normalizeLinkUrl validates the scheme with URL but keeps the candidate
+  // verbatim, so the scheme can be uppercase (HTTPS://) or slash-less
+  // (http:/example.com). Match it case-insensitively like isExternalLink
+  // instead of re-parsing the URL just to read its scheme.
+  if (!/^https?:/i.test(normalized)) return normalized
   if (node.getTarget() !== '_blank') node.setTarget('_blank')
   const tokens = (node.getRel() ?? '').split(/\s+/).filter(Boolean)
   if (!externalRel.every((token) => tokens.includes(token)))

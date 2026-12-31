@@ -83,4 +83,46 @@ describe('link policy', () => {
       expect((link as LinkNode).getRel()).toBe('noopener noreferrer nofollow')
     })
   })
+
+  it('marks links whose scheme is uppercase or missing slashes as external', () => {
+    const editor = createEditor({
+      namespace: 'link-policy-scheme-test',
+      nodes: [LinkNode],
+      onError: (error) => {
+        throw error
+      },
+    })
+    editor.update(
+      () => {
+        $getRoot().append(
+          $createParagraphNode().append(
+            $createLinkNode('HTTPS://example.com').append(
+              $createTextNode('Uppercase scheme'),
+            ),
+            $createLinkNode('http:/example.com').append(
+              $createTextNode('Single slash'),
+            ),
+          ),
+        )
+        $applyLinkPolicy()
+      },
+      { discrete: true },
+    )
+    editor.getEditorState().read(() => {
+      const paragraph = $getRoot().getChildren()[0]
+      if (!$isElementNode(paragraph)) throw new Error('Missing paragraph')
+      const links = paragraph.getChildren()
+      // normalizeLinkUrl keeps these candidates verbatim, so the policy must
+      // read their scheme the way isExternalLink does.
+      expect(links.map((link) => (link as LinkNode).getURL())).toEqual([
+        'HTTPS://example.com',
+        'http:/example.com',
+      ])
+      for (const link of links) {
+        expect(link).toBeInstanceOf(LinkNode)
+        expect((link as LinkNode).getTarget()).toBe('_blank')
+        expect((link as LinkNode).getRel()).toBe('noopener noreferrer nofollow')
+      }
+    })
+  })
 })
