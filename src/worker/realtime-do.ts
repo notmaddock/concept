@@ -5,7 +5,6 @@ import type {
 } from '@cloudflare/workers-types'
 import { DocumentRoom } from '#/lib/documents/realtime/room'
 import { createDriveVerifier } from '#/lib/documents/realtime/drive.server'
-import { parseClientControlMessage } from '#/lib/documents/realtime/protocol'
 import { realtimePolicy } from '#/lib/documents/realtime/policy'
 import type { DocumentCapabilities } from '#/lib/documents/realtime/capabilities'
 
@@ -32,10 +31,6 @@ function isAttachment(value: unknown): value is SocketAttachment {
     !!attachment.capabilities &&
     typeof attachment.capabilities === 'object'
   )
-}
-
-function isPublication(data: string): boolean {
-  return parseClientControlMessage(data)?.type === 'publication'
 }
 
 /**
@@ -165,8 +160,8 @@ export class DocumentRealtimeDO extends DurableObject {
     }
     server.serializeAttachment(attachment)
     await this.flushPendingFrames(server, attachment)
-    await this.markActive()
-    await this.armRevalidation()
+    const now = await this.markActive()
+    await this.armRevalidation(now, now)
     return new Response(null, {
       status: 101,
       webSocket: client,
@@ -182,24 +177,27 @@ export class DocumentRealtimeDO extends DurableObject {
     // Dropping them would lose the client's opening sync step, so hold the
     // frame until the attachment lands.
     if (!isAttachment(attachment)) {
-      this.pendingFrames.set(ws, [
-        ...(this.pendingFrames.get(ws) ?? []),
-        message,
-      ])
+      // Appended in place: spreading a growing array on every frame is
+      // quadratic on a socket that streams before its attachment lands.
+      const buffered = this.pendingFrames.get(ws)
+      if (buffered) buffered.push(message)
+      else this.pendingFrames.set(ws, [message])
       return
     }
     const room = this.getRoom()
     const data = typeof message === 'string' ? message : new Uint8Array(message)
-    if (!room.hasClient(attachment.adapterId))
+    if (!room.hasClient(attachment.adapterId)) {
       // The socket is attached but the room could not rebuild it; without this
       // the frame is dropped and the client sees an unexplained stall.
       console.warn('[realtime] frame for an unknown adapter; dropping')
-    room.receive(attachment.adapterId, data)
+      return
+    }
+    const controlType = room.receive(attachment.adapterId, data)
     // A save may have changed the ACL; it also means the room is active, so
     // keep revalidation on the fast cadence and re-arm for the next pass.
-    if (typeof data === 'string' && isPublication(data)) {
-      await this.markActive()
-      await this.armRevalidation()
+    if (controlType === 'publication') {
+      const now = await this.markActive()
+      await this.armRevalidation(now, now)
     }
   }
 
@@ -263,8 +261,11 @@ export class DocumentRealtimeDO extends DurableObject {
     }
   }
 
-  private async armRevalidation(): Promise<void> {
-    const at = Date.now() + (await this.revalidationDelayMs())
+  private async armRevalidation(
+    now = Date.now(),
+    lastActive?: number,
+  ): Promise<void> {
+    const at = now + (await this.revalidationDelayMs(now, lastActive))
     // getAlarm() reports null while this handler is running, so a running
     // alarm always re-arms, which is the behaviour we want here.
     const existing = await this.ctx.storage.getAlarm()
@@ -276,18 +277,31 @@ export class DocumentRealtimeDO extends DurableObject {
    * Fast cadence while the room is active, slow cadence once it has been
    * quiet. Saves already trigger a revalidation through the publication hint,
    * so the timer only needs to catch ACL changes that arrive without a save.
+   *
+   * `lastActive` is the timestamp the caller has just recorded, which spares a
+   * storage read on the join and publication paths.
    */
-  private async revalidationDelayMs(): Promise<number> {
-    const lastActive = await this.ctx.storage.get<number>(lastActiveKey)
-    if (lastActive === undefined) return realtimePolicy.revalidationIntervalMs
-    const idleFor = Date.now() - lastActive
+  private async revalidationDelayMs(
+    now = Date.now(),
+    lastActive?: number,
+  ): Promise<number> {
+    const active =
+      lastActive ?? (await this.ctx.storage.get<number>(lastActiveKey))
+    if (active === undefined) return realtimePolicy.revalidationIntervalMs
+    const idleFor = now - active
     return idleFor >= realtimePolicy.idleAfterMs
       ? realtimePolicy.idleRevalidationIntervalMs
       : realtimePolicy.revalidationIntervalMs
   }
 
-  /** Records activity so revalidation can back off once the room goes quiet. */
-  private async markActive(): Promise<void> {
-    await this.ctx.storage.put(lastActiveKey, Date.now())
+  /**
+   * Records activity so revalidation can back off once the room goes quiet.
+   * Returns the recorded timestamp so callers can arm the alarm without
+   * reading it back.
+   */
+  private async markActive(): Promise<number> {
+    const now = Date.now()
+    await this.ctx.storage.put(lastActiveKey, now)
+    return now
   }
 }
