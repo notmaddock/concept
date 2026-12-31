@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   $copyBlockProperties,
   $getParagraphStyle,
@@ -44,6 +44,7 @@ import {
   REMOVE_LIST_COMMAND,
 } from '@lexical/list'
 import type { FormatAction } from './format-options'
+import { createConnectScheduler } from './connect-scheduler'
 
 export function $clearSelectionFormatting() {
   const selection = $getSelection()
@@ -189,42 +190,22 @@ function $checked(
   return undefined
 }
 
-const CONNECT_RAF_ATTEMPTS = 5
-const CONNECT_BASE_DELAY_MS = 50
-const CONNECT_MAX_DELAY_MS = 250
-const CONNECT_WINDOW_MS = 12_000
-
 export function useFormatActions(
   editorRef: RefObject<LexicalEditor | null>,
   documentId: string | undefined,
   actions: FormatAction[],
   active = true,
 ) {
+  const actionIndexes = useMemo(
+    () => new Map(actions.map((action, index) => [action, index])),
+    [actions],
+  )
   const savedSelection = useRef<RangeSelection | null>(null)
   const [state, setState] = useState<{
     enabled: boolean
     checked: (boolean | undefined)[]
   }>({ enabled: false, checked: [] })
   useEffect(() => {
-    let frame = 0
-    let timer = 0
-    let attempts = 0
-    const startedAt = Date.now()
-    function scheduleConnect() {
-      if (Date.now() - startedAt > CONNECT_WINDOW_MS) return
-      if (attempts < CONNECT_RAF_ATTEMPTS) {
-        frame = requestAnimationFrame(connect)
-      } else {
-        timer = window.setTimeout(
-          connect,
-          Math.min(
-            CONNECT_MAX_DELAY_MS,
-            CONNECT_BASE_DELAY_MS * 2 ** (attempts - CONNECT_RAF_ATTEMPTS),
-          ),
-        )
-      }
-      attempts += 1
-    }
     let disposed = false
     let detachedEditor: LexicalEditor | null = null
     let cleanup = () => {}
@@ -234,7 +215,7 @@ export function useFormatActions(
       if (disposed) return
       const editor = editorRef.current
       if (!editor || (editor === detachedEditor && !editor.getRootElement())) {
-        scheduleConnect()
+        scheduler.schedule()
         return
       }
       const update = () => {
@@ -275,8 +256,8 @@ export function useFormatActions(
             cleanup()
             savedSelection.current = null
             setState({ enabled: false, checked: [] })
-            attempts = 0
-            scheduleConnect()
+            scheduler.resetAttempts()
+            scheduler.schedule()
           }
         },
       )
@@ -287,14 +268,14 @@ export function useFormatActions(
         unregisterEditable()
       }
     }
+    const scheduler = createConnectScheduler(connect)
     if (documentId && active) {
       // A new document may mount its editor after the navigation effect.
       queueMicrotask(connect)
     }
     return () => {
       disposed = true
-      cancelAnimationFrame(frame)
-      window.clearTimeout(timer)
+      scheduler.cancel()
       cleanup()
     }
   }, [editorRef, documentId, actions, active])
@@ -339,6 +320,7 @@ export function useFormatActions(
   return {
     run,
     disabled: !state.enabled,
-    checked: (action: FormatAction) => state.checked[actions.indexOf(action)],
+    checked: (action: FormatAction) =>
+      state.checked[actionIndexes.get(action) ?? -1],
   }
 }
