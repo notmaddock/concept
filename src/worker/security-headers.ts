@@ -53,10 +53,16 @@ const directives: Record<string, string[]> = {
   'frame-ancestors': ["'none'"],
 }
 
+/*
+ * Precomputed once at module load; `contentSecurityPolicy()` returns this
+ * cached string instead of rebuilding it on every call.
+ */
+const contentSecurityPolicyHeader = Object.entries(directives)
+  .map(([directive, sources]) => `${directive} ${sources.join(' ')}`)
+  .join('; ')
+
 export function contentSecurityPolicy() {
-  return Object.entries(directives)
-    .map(([directive, sources]) => `${directive} ${sources.join(' ')}`)
-    .join('; ')
+  return contentSecurityPolicyHeader
 }
 
 export function withSecurityHeaders(response: Response): Response {
