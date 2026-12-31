@@ -1,5 +1,6 @@
 import { $createParagraphNode, $getRoot } from 'lexical'
-import { applyUpdate, Doc, encodeStateAsUpdate, XmlText } from 'yjs'
+import { applyUpdate, encodeStateAsUpdate, XmlText } from 'yjs'
+import type { Doc } from 'yjs'
 import { createHeadlessEditorSession } from './headless-editor'
 
 let initialUpdate: Uint8Array | undefined
