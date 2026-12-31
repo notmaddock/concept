@@ -45,7 +45,7 @@ export function FloatingLinkEditor({
   // A persisted or collaboratively merged URL can carry a scheme outside the
   // allowlist, so only a normalized URL may become a clickable href.
   const safeUrl = normalizeLinkUrl(url)
-  const attributes = linkAttributes(url)
+  const attributes = linkAttributes(safeUrl ?? url)
   const top =
     rect.top + rect.height + 8 > window.innerHeight - 120
       ? Math.max(8, rect.top - 120)
