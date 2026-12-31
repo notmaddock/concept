@@ -7,21 +7,14 @@ import { describeAsset } from '../assets'
 import type { AssetRecord } from '../assets'
 import { captureDocument } from '../references'
 import type { LexicalEditor } from 'lexical'
-import {
-  $createParagraphNode,
-  $createTextNode,
-  $getRoot,
-  createEditor,
-} from 'lexical'
-import { createYjsBinding, syncLexicalUpdateToYjs } from '@lexical/yjs'
-import { Doc } from 'yjs'
+import { $createParagraphNode, $createTextNode, $getRoot } from 'lexical'
 import type { ImportFormat } from '../formats'
 import { importFormats } from '../formats'
 import { captureSnapshot } from '../working'
 import { imageTransferLimits } from '../image-transfer'
 import { packageLimits } from '../limits'
-import { LocalProvider } from '../local-provider'
 import type { MarkdownWarning } from '../markdown-transformers'
+import { createHeadlessEditorSession } from '../headless-editor'
 
 const converters: Record<
   ImportFormat,
@@ -64,58 +57,6 @@ async function prepareHtmlAssets(content: string) {
   return { content: html.body.innerHTML, assets }
 }
 
-function createHeadlessImportSession() {
-  const editor = createEditor({
-    namespace: 'document-import',
-    nodes: documentNodes,
-    onError: (error) => {
-      throw error
-    },
-  })
-  const doc = new Doc()
-  const provider = new LocalProvider('import', doc, {
-    whenSynced: Promise.resolve(),
-    destroy: async () => {},
-  })
-  const binding = createYjsBinding({
-    editor,
-    id: 'import',
-    doc,
-    docMap: new Map([['import', doc]]),
-  })
-  const unregister = editor.registerUpdateListener(
-    ({
-      prevEditorState,
-      editorState,
-      dirtyElements,
-      dirtyLeaves,
-      normalizedNodes,
-      tags,
-    }) => {
-      syncLexicalUpdateToYjs(
-        binding,
-        provider,
-        prevEditorState,
-        editorState,
-        dirtyElements,
-        dirtyLeaves,
-        normalizedNodes,
-        tags,
-      )
-    },
-  )
-  return {
-    editor,
-    doc,
-    cleanup() {
-      unregister()
-      provider.destroy()
-      binding.root.destroy(binding)
-      doc.destroy()
-    },
-  }
-}
-
 export async function convertImport(file: File, format: ImportFormat) {
   const definition = importFormats.find((item) => item.id === format)
   if (
@@ -147,7 +88,11 @@ export async function buildSnapshot(
   populate: (editor: LexicalEditor) => MarkdownWarning[] | void,
   assets: AssetRecord[] = [],
 ) {
-  const session = createHeadlessImportSession()
+  const session = createHeadlessEditorSession({
+    namespace: 'document-import',
+    id: 'import',
+    nodes: documentNodes,
+  })
   try {
     let warnings: MarkdownWarning[] = []
     session.editor.update(
