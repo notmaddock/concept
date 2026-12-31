@@ -28,10 +28,8 @@ export function imageDataBlob(value: string): Blob {
     )
   if (!match) throw new Error('Unsupported embedded image.')
   const binary = atob(match[2])
-  return new Blob(
-    [Uint8Array.from(binary, (character) => character.charCodeAt(0))],
-    { type: match[1] },
-  )
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
+  return new Blob([bytes], { type: normalizeAssetMediaType(bytes) })
 }
 
 export async function resolveImageData(
