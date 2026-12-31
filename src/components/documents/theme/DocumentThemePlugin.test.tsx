@@ -94,6 +94,46 @@ it('re-asserts a pinned color scheme after an external change', async () => {
   expect(html.style.colorScheme).toBe('dark')
 })
 
+it('leaves unchanged theme styles untouched on unrelated updates', async () => {
+  await act(() =>
+    editor.update(() => $setDocumentTheme('space'), { discrete: true }),
+  )
+  const writes: Array<{ target: CSSStyleDeclaration; property: string }> = []
+  const setProperty = CSSStyleDeclaration.prototype.setProperty
+  const spy = vi
+    .spyOn(CSSStyleDeclaration.prototype, 'setProperty')
+    .mockImplementation(function (
+      this: CSSStyleDeclaration,
+      property: string,
+      value: string | null,
+      priority?: string,
+    ) {
+      writes.push({ target: this, property })
+      return setProperty.call(this, property, value, priority)
+    })
+  try {
+    await act(() =>
+      editor.update(
+        () => {
+          const child = $getRoot().getFirstChild()
+          if (child instanceof ElementNode) child.setIndent(1)
+        },
+        { discrete: true },
+      ),
+    )
+    expect(
+      writes.filter(
+        ({ target, property }) =>
+          (target === sheet.style ||
+            target === document.documentElement.style) &&
+          property.startsWith('--'),
+      ),
+    ).toEqual([])
+  } finally {
+    spy.mockRestore()
+  }
+})
+
 it('returns to the app palette when the document chooses paper', async () => {
   await act(() =>
     editor.update(() => $setDocumentTheme('space'), { discrete: true }),
