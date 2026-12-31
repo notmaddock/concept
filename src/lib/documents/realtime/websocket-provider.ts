@@ -311,9 +311,11 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
     if (origin === this) return
     if (this.closed) return
     // With no session and no attempt on the way, nothing will ever ship these;
-    // buffering them would only grow with every keystroke of a Drive-only edit.
+    // buffering them would only grow with every keystroke of a Drive-only edit
+    // or of an edit made after the server revoked this client.
     if (
-      this.state.status === 'disconnected' &&
+      (this.state.status === 'disconnected' ||
+        this.state.status === 'revoked') &&
       !this.connecting &&
       !this.reconnectTimer
     )

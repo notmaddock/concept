@@ -221,6 +221,27 @@ describe('WebSocketRealtimeProvider', () => {
     expect(sockets).toHaveLength(1)
   })
 
+  it('does not buffer local edits after the grant is revoked', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    const doc = new Doc()
+    provider.attach(doc)
+    provider.connect()
+    await flush()
+    sockets[0].open()
+    admit(sockets[0])
+    sockets[0].receive(
+      JSON.stringify({ type: 'revoked', capabilities: viewOnly }),
+    )
+    expect(provider.getState().status).toBe('revoked')
+
+    // No flush and no reconnect is coming, so these edits would sit in the
+    // queue for the life of the tab.
+    doc.getMap('metadata').set('after-revocation', 1)
+    expect(pendingOf(provider)).toHaveLength(0)
+  })
+
   it('reconnects with backoff and reuses the cached ticket while unexpired', async () => {
     vi.useFakeTimers()
     const { provider, sockets, urls, fetchTicket } = setup()
