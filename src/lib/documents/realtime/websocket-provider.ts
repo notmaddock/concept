@@ -218,6 +218,8 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
     this.stopTimers()
     this.socket?.close()
     this.socket = undefined
+    // Nothing will ever send these: the session is over.
+    this.pendingUpdates = []
     this.clearAwareness()
     this.setState({
       status: 'disconnected',
@@ -266,14 +268,12 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
 
   sendCapabilities(capabilities: DocumentCapabilities): void {
     if (this.state.status !== 'connected' || !this.socket) return
-    this.socket.send(
-      encodeControlMessage({ type: 'capabilities', capabilities }),
-    )
+    this.safeSend(encodeControlMessage({ type: 'capabilities', capabilities }))
   }
 
   notifyPublication(): void {
     if (this.state.status !== 'connected' || !this.socket) return
-    this.socket.send(encodeControlMessage({ type: 'publication' }))
+    this.safeSend(encodeControlMessage({ type: 'publication' }))
   }
 
   subscribe(listener: () => void): () => void {
@@ -308,7 +308,17 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
 
   private docUpdated = (update: Uint8Array, origin: unknown) => {
     // Updates applied from the socket carry this provider as their origin.
-    if (origin !== this) this.pendingUpdates.push(update)
+    if (origin === this) return
+    if (this.closed) return
+    // With no session and no attempt on the way, nothing will ever ship these;
+    // buffering them would only grow with every keystroke of a Drive-only edit.
+    if (
+      this.state.status === 'disconnected' &&
+      !this.connecting &&
+      !this.reconnectTimer
+    )
+      return
+    this.pendingUpdates.push(update)
   }
 
   private awarenessChanged = (
@@ -416,12 +426,20 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
           }),
         )
     }
-    socket.onmessage = (event) => this.onMessage(event.data)
+    socket.onmessage = (event) => {
+      // A superseded socket may still deliver a queued frame; applying it to
+      // the document would be a stale, out-of-session update, so drop it.
+      if (this.socket !== socket) return
+      this.onMessage(event.data)
+    }
     socket.onerror = () => {
       // onclose follows; the close handler drives reconnect.
     }
     socket.onclose = (event) => {
-      if (this.socket === socket) this.socket = undefined
+      // A superseded socket's delayed close must not tear down the socket that
+      // replaced it, nor schedule a reconnect the live socket does not need.
+      if (this.socket !== socket) return
+      this.socket = undefined
       this.stopTimers()
       if (
         this.closed ||
@@ -476,6 +494,8 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
   private stopRetrying() {
     this.clearReconnect()
     this.backoff = realtimePolicy.reconnectBaseMs
+    // No reconnect is coming, so queued updates are dead weight.
+    this.pendingUpdates = []
     this.setState({
       status: 'disconnected',
       capabilities: this.state.capabilities,
@@ -614,5 +634,19 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
 
   private sendBinary(data: Uint8Array) {
     this.socket?.send(data)
+  }
+
+  /**
+   * Sends a control frame, ignoring a socket that is already closing: `send`
+   * throws InvalidStateError there, and a save or download must not fail
+   * because the last hint of the session could not be delivered.
+   */
+  private safeSend(data: string) {
+    try {
+      this.socket?.send(data)
+    } catch {
+      // The reconnect handshake re-establishes state from scratch, so a
+      // dropped hint costs nothing.
+    }
   }
 }
