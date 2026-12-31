@@ -35,11 +35,7 @@ import {
   PageContentNode,
 } from './PageContentNode'
 import { $createPageNode, $isPageNode, PageNode } from './PageNode'
-import {
-  clearPageCssVars,
-  pageBoxPx,
-  setPageCssVars,
-} from './page-layout'
+import { clearPageCssVars, pageBoxPx, setPageCssVars } from './page-layout'
 
 export interface PagesConfig {
   disabled: boolean

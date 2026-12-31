@@ -5,8 +5,7 @@ import type { PreparedImage } from './ingestion'
 import type { ImageSource } from '#/lib/documents/image-schema'
 
 export type ImageRenderFailure =
-  | { kind: 'decode'; error: unknown }
-  | { kind: 'metadata' }
+  { kind: 'decode'; error: unknown } | { kind: 'metadata' }
 
 // Bounded module-level cache of prepared images keyed by content-addressed
 // assetId. prepareImage returns a plain Blob (no object URLs); the object URL
