@@ -11,6 +11,7 @@ import { ThemeProvider } from '#/components/theme-provider'
 import { NotFound } from '#/components/not-found'
 import { TooltipProvider } from '#/components/ui/tooltip'
 import { CanaryWarningDialog } from '#/components/canary-warning-dialog'
+import { AppToaster } from '#/components/app-toaster'
 
 import PostHogProvider from '../integrations/posthog/provider'
 
@@ -66,17 +67,20 @@ function RootDocument({ children }: { children: React.ReactNode }) {
             <TooltipProvider delay={200}>
               {children}
               <CanaryWarningDialog />
-              <TanStackDevtools
-                config={{
-                  position: 'bottom-right',
-                }}
-                plugins={[
-                  {
-                    name: 'Tanstack Router',
-                    render: <TanStackRouterDevtoolsPanel />,
-                  },
-                ]}
-              />
+              <AppToaster />
+              {import.meta.env.DEV && (
+                <TanStackDevtools
+                  config={{
+                    position: 'bottom-right',
+                  }}
+                  plugins={[
+                    {
+                      name: 'Tanstack Router',
+                      render: <TanStackRouterDevtoolsPanel />,
+                    },
+                  ]}
+                />
+              )}
             </TooltipProvider>
           </PostHogProvider>
         </ThemeProvider>

@@ -64,11 +64,9 @@ import {
   setLiveCollaborationEnabled,
   subscribeLiveCollaboration,
 } from '#/lib/documents/realtime/preferences'
-import type { RealtimeState } from '#/lib/documents/realtime/realtime'
 import { DriveIcon } from './icons/DriveIcon'
 import { ChangelogButton } from './ChangelogButton'
 import { APP_VERSION } from '#/version'
-import { AppToaster } from '#/components/app-toaster'
 
 const DocumentEditor = lazy(() =>
   import('./DocumentEditor').then((module) => ({
@@ -79,7 +77,6 @@ const DocumentEditor = lazy(() =>
 export function DocumentWorkspace({ id }: { id?: string }) {
   return (
     <DocumentWorkspaceProvider id={id}>
-      <AppToaster />
       <DocumentWorkspaceContent id={id} />
     </DocumentWorkspaceProvider>
   )
@@ -248,9 +245,7 @@ function DocumentWorkspaceContent({ id }: { id?: string }) {
                   readOnly={Boolean(
                     document.readOnly || document.drive?.readOnly,
                   )}
-                  realtime={
-                    (saveStatus as { realtime?: RealtimeState }).realtime
-                  }
+                  realtime={saveStatus.realtime}
                   storageName={document.drive ? 'Google Drive' : undefined}
                   liveCollaboration={liveCollaboration}
                   onLiveCollaborationChange={setLiveCollaborationEnabled}
