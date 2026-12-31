@@ -62,7 +62,9 @@ export async function assetId(
   // WebCrypto reads the exact view, so hash it in place. Only a
   // SharedArrayBuffer-backed view needs a copy before it can be passed on.
   const input =
-    bytes instanceof Uint8Array && bytes.buffer instanceof SharedArrayBuffer
+    bytes instanceof Uint8Array &&
+    typeof SharedArrayBuffer !== 'undefined' &&
+    bytes.buffer instanceof SharedArrayBuffer
       ? new Uint8Array(bytes)
       : (bytes as Uint8Array<ArrayBuffer> | ArrayBuffer)
   const digest = await crypto.subtle.digest('SHA-256', input)
