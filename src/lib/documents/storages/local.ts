@@ -216,10 +216,8 @@ function openDocument(id: string, doc: Doc): DocumentPersistence {
     if (closed) throw new Error('Document closed')
   }
   let started = false
-  let cleanedUp = false
-  const cleanup = async () => {
-    if (cleanedUp) return
-    cleanedUp = true
+  let cleaning: Promise<void> | undefined
+  const doCleanup = async () => {
     void contentLock.finally(() => releaseContentLock?.()).catch(() => {})
     releaseContentLock?.()
     await contentLockReleased.catch(() => {})
@@ -229,6 +227,9 @@ function openDocument(id: string, doc: Doc): DocumentPersistence {
     if (sessions.size === 0 && activeSessions.get(id) === sessions)
       activeSessions.delete(id)
   }
+  // A concurrent destroy() awaits the cleanup already in flight instead of
+  // returning while contentLockReleased is still pending.
+  const cleanup = () => (cleaning ??= doCleanup())
   const whenSynced = withDocumentLock(id, async () => {
     started = true
     ensureOpen()
