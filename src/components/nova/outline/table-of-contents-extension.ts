@@ -1,7 +1,8 @@
+import { HeadingNode } from '@lexical/rich-text'
 import { $insertNodeToNearestRoot } from '@lexical/utils'
 import {
+  $onUpdate,
   COMMAND_PRIORITY_EDITOR,
-  RootNode,
   defineExtension,
   mergeRegister,
 } from 'lexical'
@@ -12,10 +13,18 @@ import { $persistHeadingIds } from './outline'
 
 export const TableOfContentsExtension = defineExtension({
   name: '@concept/table-of-contents',
-  register: (editor) =>
-    mergeRegister(
-      editor.registerNodeTransform(RootNode, () => {
-        if (editor.isEditable()) $persistHeadingIds()
+  register: (editor) => {
+    // Heading ids are document-wide (duplicate text needs a unique suffix), so
+    // any heading change persists all of them, at most once per update.
+    let persisted = false
+    return mergeRegister(
+      editor.registerNodeTransform(HeadingNode, () => {
+        if (persisted || !editor.isEditable()) return
+        persisted = true
+        $onUpdate(() => {
+          persisted = false
+        })
+        $persistHeadingIds()
       }),
       editor.registerCommand(
         INSERT_TABLE_OF_CONTENTS_COMMAND,
@@ -28,5 +37,6 @@ export const TableOfContentsExtension = defineExtension({
         },
         COMMAND_PRIORITY_EDITOR,
       ),
-    ),
+    )
+  },
 })
