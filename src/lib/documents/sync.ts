@@ -411,7 +411,7 @@ export class DocumentSync {
     ++this.metadataVersion
     this.sizeBlocked = false
     if (this.isReadOnly) {
-      this.runMissingCheckNow()
+      this.scheduleMissingCheck()
       return
     }
     const wasDirty = this.dirty
