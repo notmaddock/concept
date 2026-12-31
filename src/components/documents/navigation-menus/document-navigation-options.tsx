@@ -33,7 +33,7 @@ import {
   subscribeDocumentTheme,
 } from '#/lib/documents/document-theme'
 import { selectDocumentTheme } from '../theme/select-document-theme'
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { formatActions, formatSections } from './format-options'
 import type { useFormatActions } from './use-format-actions'
 
@@ -137,6 +137,7 @@ type ActionDefinition = {
   focusAfterSelect: 'editor' | 'action' | 'panel'
   onSelect: (context: NavigationContext) => void | Promise<void>
   disabled?: (context: NavigationContext) => boolean
+  enabledWhenDisabled?: boolean
   toggle?: boolean
   checked?: (context: NavigationContext) => boolean | undefined
   separatorBefore?: boolean
@@ -153,6 +154,7 @@ type MenuItemDefinition = ActionDefinition | SubmenuDefinition
 
 type MenuDefinition = {
   label: string
+  wide?: boolean
   items: MenuItemDefinition[]
 }
 
@@ -185,6 +187,7 @@ export const documentNavigation: MenuDefinition[] = [
         keywords: ['create'],
         icon: PlusIcon,
         focusAfterSelect: 'action',
+        enabledWhenDisabled: true,
         onSelect: (context) => context.onCreate(),
         disabled: (context) => context.creating,
       },
@@ -194,6 +197,7 @@ export const documentNavigation: MenuDefinition[] = [
         keywords: ['open file'],
         icon: FolderOpenIcon,
         focusAfterSelect: 'action',
+        enabledWhenDisabled: true,
         onSelect: (context) => context.onOpen?.(),
       },
       {
@@ -207,6 +211,7 @@ export const documentNavigation: MenuDefinition[] = [
           keywords: format.extensions,
           icon: FileTextIcon,
           focusAfterSelect: 'action' as const,
+          enabledWhenDisabled: true,
           onSelect: (context: NavigationContext) =>
             context.onImport?.(format.id),
         })),
@@ -249,44 +254,45 @@ export const documentNavigation: MenuDefinition[] = [
         id: 'export',
         label: 'Export as...',
         icon: FileDownIcon,
-        children: (
-          [
-            {
-              id: 'export-pdf',
-              label: 'Export as PDF',
-              menuLabel: 'PDF (.pdf)',
-              keywords: ['download'],
-              icon: FileTypeIcon,
-              onSelect: () => window.print(),
-            },
-            {
-              id: 'export-word',
-              label: 'Export as Word',
-              menuLabel: 'Word (.docx)',
-              keywords: ['docx'],
-              icon: FileTextIcon,
-              onSelect: () => {},
-              disabled: () => true,
-            },
-            ...exportFormats.map((format) => ({
-              id: `export-${format.id}`,
-              label:
-                format.id === 'text'
-                  ? 'Export as plain text'
-                  : `Export as ${format.label}`,
-              menuLabel: `${format.label} (.${format.extension})`,
-              keywords: format.extensions,
-              icon:
-                format.id === 'markdown'
-                  ? LetterTextIcon
-                  : format.id === 'html'
-                    ? FileTypeIcon
-                    : FileTextIcon,
-              onSelect: (context: NavigationContext) =>
-                context.onExport(format.id),
-            })),
-          ] satisfies Omit<ActionDefinition, 'focusAfterSelect'>[]
-        ).map((item) => ({ ...item, focusAfterSelect: 'action' as const })),
+        children: [
+          {
+            id: 'export-pdf',
+            label: 'Export as PDF',
+            menuLabel: 'PDF (.pdf)',
+            keywords: ['download'],
+            icon: FileTypeIcon,
+            focusAfterSelect: 'action',
+            onSelect: () => window.print(),
+          },
+          {
+            id: 'export-word',
+            label: 'Export as Word',
+            menuLabel: 'Word (.docx)',
+            keywords: ['docx'],
+            icon: FileTextIcon,
+            focusAfterSelect: 'action',
+            onSelect: () => {},
+            disabled: () => true,
+          },
+          ...exportFormats.map((format) => ({
+            id: `export-${format.id}`,
+            label:
+              format.id === 'text'
+                ? 'Export as plain text'
+                : `Export as ${format.label}`,
+            menuLabel: `${format.label} (.${format.extension})`,
+            keywords: format.extensions,
+            icon:
+              format.id === 'markdown'
+                ? LetterTextIcon
+                : format.id === 'html'
+                  ? FileTypeIcon
+                  : FileTextIcon,
+            focusAfterSelect: 'action' as const,
+            onSelect: (context: NavigationContext) =>
+              context.onExport(format.id),
+          })),
+        ],
       },
       {
         id: 'details',
@@ -319,6 +325,7 @@ export const documentNavigation: MenuDefinition[] = [
   },
   {
     label: 'Edit',
+    wide: true,
     items: [
       ...(
         [
@@ -497,6 +504,7 @@ export const documentNavigation: MenuDefinition[] = [
   },
   {
     label: 'Format',
+    wide: true,
     items: [
       ...formatSections.map((section) => ({
         id: `format-${section.id}`,
@@ -575,6 +583,7 @@ export const documentNavigation: MenuDefinition[] = [
         icon: FileTextIcon,
         keywords: ['showcase', 'example', 'tour', 'notebook', 'signal'],
         focusAfterSelect: 'action',
+        enabledWhenDisabled: true,
         onSelect: (context) => context.onCreateSample(),
         disabled: (context) => context.creating,
       },
@@ -584,6 +593,7 @@ export const documentNavigation: MenuDefinition[] = [
         keywords: ['keyboard', 'hotkeys', 'key bindings', 'help'],
         icon: KeyboardIcon,
         focusAfterSelect: 'action',
+        enabledWhenDisabled: true,
         onSelect: (context) => context.onShowKeyboardShortcuts?.(),
       },
       {
@@ -592,6 +602,7 @@ export const documentNavigation: MenuDefinition[] = [
         keywords: ['changelog', 'release notes', 'updates', 'version'],
         icon: SparklesIcon,
         focusAfterSelect: 'action',
+        enabledWhenDisabled: true,
         onSelect: (context) => context.onShowChangelog(),
       },
     ],
@@ -629,6 +640,31 @@ export function useDocumentNavigationOptions(
   }: Pick<NavigationContext, 'onShowKeyboardShortcuts'> = {},
 ) {
   const workspace = useDocumentWorkspace()
+  const {
+    enabled,
+    creating,
+    openDocument,
+    openGoogleDrivePicker,
+    driveConnected,
+    driveLoading,
+    pickerLoading,
+    importDocument,
+    copyDocument,
+    shareDocument,
+    showDetails,
+    showChangelog,
+    downloadDocument,
+    saveToDrive,
+    exportDocument,
+    openPageSetup,
+    outlineOpen,
+    setOutlineOpen,
+    createDocument,
+    createSampleDocument,
+    editorRef,
+    focusEditor,
+  } = workspace
+  const { theme, setTheme } = useTheme()
   const readOnly = Boolean(
     workspace.document?.readOnly || workspace.document?.drive?.readOnly,
   )
@@ -641,147 +677,157 @@ export function useDocumentNavigationOptions(
     () => getDocumentTheme(documentId),
     () => DEFAULT_DOCUMENT_THEME_ID,
   )
-  const context: NavigationContext = {
+  return useMemo(() => {
+    const context: NavigationContext = {
+      edit,
+      format,
+      enabled: enabled,
+      readOnly,
+      creating: creating,
+      onOpen: openDocument,
+      onOpenDrive: openGoogleDrivePicker,
+      drivePickerDisabled: !driveConnected || driveLoading || pickerLoading,
+      onImport: importDocument,
+      onCopy: copyDocument,
+      onShare: shareDocument,
+      onDetails: showDetails,
+      onShowChangelog: showChangelog,
+      onShowKeyboardShortcuts,
+      onDownload: downloadDocument,
+      onSaveToDrive: saveToDrive,
+      onExport: exportDocument,
+      onPageSetup: openPageSetup,
+      onWordCount: () => {
+        editorRef.current?.dispatchCommand(TOGGLE_WORD_COUNT_COMMAND, undefined)
+        focusEditor()
+      },
+      onFind: () => {
+        editorRef.current?.dispatchCommand(OPEN_FIND_COMMAND, undefined)
+      },
+      onInsertImage: () => {
+        editorRef.current?.dispatchCommand(INSERT_IMAGE_COMMAND, undefined)
+      },
+      onInsertLink: () => {
+        editorRef.current?.dispatchCommand(OPEN_LINK_DIALOG_COMMAND, undefined)
+      },
+      onInsertCodeBlock: () => {
+        const editor = editorRef.current
+        if (editor) insertCodeBlock(editor)
+      },
+      onInsertPageBreak: () => {
+        editorRef.current?.dispatchCommand(INSERT_PAGE_BREAK, undefined)
+      },
+      onNote: (kind) => {
+        editorRef.current?.dispatchCommand(OPEN_NOTE_COMMAND, { kind })
+      },
+      onStudy: () => {
+        editorRef.current?.dispatchCommand(STUDY_CARDS_COMMAND, undefined)
+      },
+      onCallout: async (kind) => {
+        const editor = editorRef.current
+        if (!editor) return
+        editor.dispatchCommand(SET_CALLOUT_COMMAND, kind)
+        await Promise.resolve()
+        if (editorRef.current === editor) focusEditor()
+      },
+      onInsertTable: () => {
+        editorRef.current?.dispatchCommand(
+          OPEN_INSERT_TABLE_DIALOG_COMMAND,
+          undefined,
+        )
+      },
+      onInsertContents: () => {
+        editorRef.current?.dispatchCommand(
+          INSERT_TABLE_OF_CONTENTS_COMMAND,
+          undefined,
+        )
+      },
+      outlineOpen: outlineOpen,
+      onOutlineToggle: () => {
+        setOutlineOpen(!outlineOpen)
+        if (outlineOpen) focusEditor()
+      },
+      onSetColumns: async (count) => {
+        const editor = editorRef.current
+        if (!editor) return
+        editor.dispatchCommand(SET_COLUMN_LAYOUT_COMMAND, count)
+        await Promise.resolve()
+        if (editorRef.current === editor) focusEditor()
+      },
+      onCreate: createDocument,
+      onCreateSample: createSampleDocument,
+      documentTheme,
+      setDocumentTheme: (id) =>
+        selectDocumentTheme(editorRef.current, id, readOnly),
+      theme,
+      setTheme,
+    }
+    const options: NavigationOption[] = []
+
+    function bindItem(
+      item: MenuItemDefinition,
+      group: string,
+    ): NavigationMenuItem {
+      if ('children' in item) {
+        const children = item.children.map((child) => bindItem(child, group))
+        return {
+          ...item,
+          children,
+          disabled: children.every((child) => child.disabled),
+        }
+      }
+
+      const option: NavigationOption = {
+        ...item,
+        group,
+        onSelect: () => item.onSelect(context),
+        disabled:
+          item.disabled?.(context) ||
+          (context.enabled === false && !item.enabledWhenDisabled),
+        checked: item.checked?.(context),
+      }
+      options.push(option)
+      return option
+    }
+
+    return {
+      menus: documentNavigation.map((menu) => ({
+        ...menu,
+        items: menu.items.map((item) => bindItem(item, menu.label)),
+      })),
+      options,
+    }
+  }, [
     edit,
     format,
-    enabled: workspace.enabled,
+    enabled,
     readOnly,
-    creating: workspace.creating,
-    onOpen: workspace.openDocument,
-    onOpenDrive: workspace.openGoogleDrivePicker,
-    drivePickerDisabled:
-      !workspace.driveConnected ||
-      workspace.driveLoading ||
-      workspace.pickerLoading,
-    onImport: workspace.importDocument,
-    onCopy: workspace.copyDocument,
-    onShare: workspace.shareDocument,
-    onDetails: workspace.showDetails,
-    onShowChangelog: workspace.showChangelog,
+    creating,
+    openDocument,
+    openGoogleDrivePicker,
+    driveConnected,
+    driveLoading,
+    pickerLoading,
+    importDocument,
+    copyDocument,
+    shareDocument,
+    showDetails,
+    showChangelog,
     onShowKeyboardShortcuts,
-    onDownload: workspace.downloadDocument,
-    onSaveToDrive: workspace.saveToDrive,
-    onExport: workspace.exportDocument,
-    onPageSetup: workspace.openPageSetup,
-    onWordCount: () => {
-      workspace.editorRef.current?.dispatchCommand(
-        TOGGLE_WORD_COUNT_COMMAND,
-        undefined,
-      )
-      workspace.focusEditor()
-    },
-    onFind: () => {
-      workspace.editorRef.current?.dispatchCommand(OPEN_FIND_COMMAND, undefined)
-    },
-    onInsertImage: () => {
-      workspace.editorRef.current?.dispatchCommand(
-        INSERT_IMAGE_COMMAND,
-        undefined,
-      )
-    },
-    onInsertLink: () => {
-      workspace.editorRef.current?.dispatchCommand(
-        OPEN_LINK_DIALOG_COMMAND,
-        undefined,
-      )
-    },
-    onInsertCodeBlock: () => {
-      const editor = workspace.editorRef.current
-      if (editor) insertCodeBlock(editor)
-    },
-    onInsertPageBreak: () => {
-      workspace.editorRef.current?.dispatchCommand(INSERT_PAGE_BREAK, undefined)
-    },
-    onNote: (kind) => {
-      workspace.editorRef.current?.dispatchCommand(OPEN_NOTE_COMMAND, { kind })
-    },
-    onStudy: () => {
-      workspace.editorRef.current?.dispatchCommand(
-        STUDY_CARDS_COMMAND,
-        undefined,
-      )
-    },
-    onCallout: async (kind) => {
-      const editor = workspace.editorRef.current
-      if (!editor) return
-      editor.dispatchCommand(SET_CALLOUT_COMMAND, kind)
-      await Promise.resolve()
-      if (workspace.editorRef.current === editor) workspace.focusEditor()
-    },
-    onInsertTable: () => {
-      workspace.editorRef.current?.dispatchCommand(
-        OPEN_INSERT_TABLE_DIALOG_COMMAND,
-        undefined,
-      )
-    },
-    onInsertContents: () => {
-      workspace.editorRef.current?.dispatchCommand(
-        INSERT_TABLE_OF_CONTENTS_COMMAND,
-        undefined,
-      )
-    },
-    outlineOpen: workspace.outlineOpen,
-    onOutlineToggle: () => {
-      workspace.setOutlineOpen(!workspace.outlineOpen)
-      if (workspace.outlineOpen) workspace.focusEditor()
-    },
-    onSetColumns: async (count) => {
-      const editor = workspace.editorRef.current
-      if (!editor) return
-      editor.dispatchCommand(SET_COLUMN_LAYOUT_COMMAND, count)
-      await Promise.resolve()
-      if (workspace.editorRef.current === editor) workspace.focusEditor()
-    },
-    onCreate: workspace.createDocument,
-    onCreateSample: workspace.createSampleDocument,
+    downloadDocument,
+    saveToDrive,
+    exportDocument,
+    openPageSetup,
+    editorRef,
+    focusEditor,
+    outlineOpen,
+    setOutlineOpen,
+    createDocument,
+    createSampleDocument,
     documentTheme,
-    setDocumentTheme: (id) =>
-      selectDocumentTheme(workspace.editorRef.current, id, readOnly),
-    ...useTheme(),
-  }
-  const options: NavigationOption[] = []
-
-  function bindItem(
-    item: MenuItemDefinition,
-    group: string,
-  ): NavigationMenuItem {
-    if ('children' in item) {
-      const children = item.children.map((child) => bindItem(child, group))
-      return {
-        ...item,
-        children,
-        disabled: children.every((child) => child.disabled),
-      }
-    }
-
-    const option: NavigationOption = {
-      ...item,
-      group,
-      onSelect: () => item.onSelect(context),
-      disabled:
-        item.disabled?.(context) ||
-        (context.enabled === false &&
-          ![
-            'new-document',
-            'create-sample',
-            'open',
-            'open-drive',
-            'whats-new',
-            'keyboard-shortcuts',
-          ].includes(item.id) &&
-          !item.id.startsWith('import-')),
-      checked: item.checked?.(context),
-    }
-    options.push(option)
-    return option
-  }
-
-  const menus = documentNavigation.map((menu) => ({
-    label: menu.label,
-    items: menu.items.map((item) => bindItem(item, menu.label)),
-  }))
-
-  return { menus, options }
+    theme,
+    setTheme,
+  ])
 }
 
 const actionShortcuts = new Map<string, ActionShortcut>()
