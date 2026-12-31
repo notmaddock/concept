@@ -63,6 +63,10 @@ function FindPanel({
   const [matchCase, setMatchCase] = useState(false)
   const [index, setIndex] = useState(0)
   const [matches, setMatches] = useState<DocumentMatch[]>([])
+  const highlightsRef = useRef<{
+    ranges: Highlight
+    active: Highlight
+  } | null>(null)
   const editable = useSyncExternalStore(
     (listener) => editor.registerEditableListener(listener),
     () => editor.isEditable(),
@@ -94,18 +98,31 @@ function FindPanel({
   useEffect(() => {
     if (!('Highlight' in window) || !('highlights' in CSS)) return
     const ranges = new Highlight()
-    const active = new Highlight()
-    active.priority = 1
     matches.forEach((match) => {
       const range = createDOMRange(editor, match)
-      if (range) (match === activeMatch ? active : ranges).add(range)
+      if (range) ranges.add(range)
     })
+    const active = new Highlight()
+    active.priority = 1
+    highlightsRef.current = { active, ranges }
     CSS.highlights.set('concept-find', ranges)
     CSS.highlights.set('concept-find-active', active)
     return () => {
+      highlightsRef.current = null
       CSS.highlights.delete('concept-find')
       CSS.highlights.delete('concept-find-active')
     }
+  }, [editor, matches])
+
+  // Stepping through matches only moves the single active range over the
+  // already highlighted ones instead of rebuilding every match range.
+  useEffect(() => {
+    const highlights = highlightsRef.current
+    if (!highlights) return
+    highlights.active.clear()
+    if (!activeMatch) return
+    const range = createDOMRange(editor, activeMatch)
+    if (range) highlights.active.add(range)
   }, [editor, matches, activeMatch])
 
   useEffect(() => {
