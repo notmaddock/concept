@@ -12,6 +12,7 @@ import { encodeControlMessage, parseClientControlMessage } from './protocol'
 import { verifyRealtimeTicket } from './ticket'
 import type { DocumentCapabilities } from './capabilities'
 import type { RealtimePolicy } from './policy'
+import type { ClientControlMessage } from './protocol'
 
 /** y-protocols awareness messages start with this tag (not exported by y-protocols). */
 const messageAwareness = 3
@@ -86,6 +87,12 @@ export class DocumentRoom {
   private readonly policy: RealtimePolicy
   private readonly clients = new Map<string, RoomClient>()
   private readonly verdicts = new Map<string, Verdict>()
+  /**
+   * Revalidation currently in flight per user. A burst of `capabilities` or
+   * `publication` frames joins the running check instead of fanning out into
+   * parallel Drive requests for the same user.
+   */
+  private readonly revalidatingUsers = new Map<string, Promise<void>>()
   private readonly onCapabilitiesChanged?: DocumentRoomDeps['onCapabilitiesChanged']
   private buffer = new Doc()
   private bufferedUpdates = 0
@@ -183,26 +190,38 @@ export class DocumentRoom {
     return this.clients.has(socketId)
   }
 
-  receive(socketId: string, data: string | Uint8Array): void {
+  /**
+   * Handles one frame from a client. Returns the type of a control message the
+   * room acted on, so the Durable Object can react without parsing the same
+   * JSON a second time. An ignored control message (e.g. a publication hint
+   * from a view-only client) resolves to undefined.
+   */
+  receive(
+    socketId: string,
+    data: string | Uint8Array,
+  ): ClientControlMessage['type'] | undefined {
     const client = this.clients.get(socketId)
-    if (!client) return
-    if (typeof data === 'string') {
-      this.receiveControl(client, data)
-      return
-    }
-    if (data.byteLength === 0) return
+    if (!client) return undefined
+    if (typeof data === 'string') return this.receiveControl(client, data)
+    if (data.byteLength === 0) return undefined
     const messageType = data[0]
     if (messageType === messageYjsSyncStep1) {
       // Catch the joiner up from the buffered cache; Drive reconciles the rest.
-      const decoder = decoding.createDecoder(data)
-      decoding.readVarUint(decoder) // message type
-      const vector = decoding.readVarUint8Array(decoder)
+      let vector: Uint8Array
+      try {
+        const decoder = decoding.createDecoder(data)
+        decoding.readVarUint(decoder) // message type
+        vector = decoding.readVarUint8Array(decoder)
+      } catch {
+        // A truncated frame must not throw a RangeError out of the handler.
+        return undefined
+      }
       const encoder = encoding.createEncoder()
       writeSyncStep2(encoder, this.buffer, vector)
       this.safeSend(client, encoding.toUint8Array(encoder))
       for (const frame of this.awarenessBuffer.values())
         this.safeSend(client, frame)
-      return
+      return undefined
     }
     if (
       messageType === messageYjsUpdate ||
@@ -216,14 +235,20 @@ export class DocumentRoom {
             message: 'Edit permission is required to send document updates.',
           }),
         )
-        return
+        return undefined
       }
       // Strip the frame to buffer the raw update; relay the original frame.
-      const decoder = decoding.createDecoder(data)
-      decoding.readVarUint(decoder) // message type
-      const update = decoding.readVarUint8Array(decoder)
+      let update: Uint8Array
+      try {
+        const decoder = decoding.createDecoder(data)
+        decoding.readVarUint(decoder) // message type
+        update = decoding.readVarUint8Array(decoder)
+      } catch {
+        // A truncated frame must not throw a RangeError out of the handler.
+        return undefined
+      }
       this.relayUpdate(client, update, data)
-      return
+      return undefined
     }
     if (messageType === messageAwareness) {
       // Awareness is allowed for all admitted users.
@@ -232,6 +257,7 @@ export class DocumentRoom {
         this.awarenessBuffer.delete(this.awarenessBuffer.keys().next().value!)
       this.relay(client, data)
     }
+    return undefined
   }
 
   remove(socketId: string): void {
@@ -255,7 +281,10 @@ export class DocumentRoom {
   /** A Drive publication hint: permissions may have changed, re-check now. */
   notifyPublication(): void {
     // A save may have changed the ACL, so cached verdicts no longer count.
-    this.verdicts.clear()
+    // They are marked stale rather than dropped: if Drive cannot answer during
+    // this pass, the last known verdict is still the best evidence we have and
+    // the room survives the blip instead of being evicted wholesale.
+    for (const verdict of this.verdicts.values()) verdict.at = 0
     void this.revalidate()
   }
 
@@ -264,14 +293,34 @@ export class DocumentRoom {
     const userIds = new Set(
       [...this.clients.values()].map((client) => client.userId),
     )
+    // Verdicts for users who are no longer here would otherwise accumulate for
+    // the life of the object.
+    for (const cached of this.verdicts.keys())
+      if (!userIds.has(cached)) this.verdicts.delete(cached)
     await Promise.all(
       [...userIds].map((userId) => this.revalidateUser(userId, true)),
     )
   }
 
-  private async revalidateUser(
+  /**
+   * Re-checks one user, joining a check that is already in flight so a burst
+   * of hints costs a single Drive request rather than one per frame.
+   */
+  private revalidateUser(userId: string, isBackground = false): Promise<void> {
+    const inFlight = this.revalidatingUsers.get(userId)
+    if (inFlight) return inFlight
+    const run = this.runRevalidation(userId, isBackground)
+    this.revalidatingUsers.set(userId, run)
+    const settle = () => {
+      this.revalidatingUsers.delete(userId)
+    }
+    run.then(settle, settle)
+    return run
+  }
+
+  private async runRevalidation(
     userId: string,
-    isBackground = false,
+    isBackground: boolean,
   ): Promise<void> {
     let verdict = this.verdicts.get(userId)
     if (!verdict || this.now() - verdict.at >= this.policy.verdictCacheTtlMs) {
@@ -315,10 +364,9 @@ export class DocumentRoom {
         (client.capabilities.comment && !fresh.comment)
       // Only persist (and reassign) when Drive actually moved rights; a
       // periodic revalidation pass writing identical capabilities would force
-      // a DO storage write per socket every interval.
+      // a DO storage write per socket every interval. A lost right is one of
+      // these changes, so `changed` covers `lost` as well.
       const changed =
-        lost ||
-        !isBackground ||
         client.capabilities.view !== fresh.view ||
         client.capabilities.edit !== fresh.edit ||
         client.capabilities.comment !== fresh.comment
@@ -336,16 +384,26 @@ export class DocumentRoom {
     }
   }
 
-  private receiveControl(client: RoomClient, data: string): void {
+  private receiveControl(
+    client: RoomClient,
+    data: string,
+  ): ClientControlMessage['type'] | undefined {
     const message = parseClientControlMessage(data)
-    if (!message) return
+    if (!message) return undefined
     if (message.type === 'capabilities') {
       // Client-provided snapshots accelerate, never replace, the server check.
       this.invalidateVerdict(client.userId)
       void this.revalidateUser(client.userId)
-    } else if (message.type === 'publication') {
-      this.notifyPublication()
+      return 'capabilities'
     }
+    if (message.type === 'publication') {
+      // Only an editor can publish, and the hint re-checks the whole room: a
+      // viewer could otherwise amplify one socket into unbounded Drive calls.
+      if (!client.capabilities.edit) return undefined
+      this.notifyPublication()
+      return 'publication'
+    }
+    return message.type
   }
 
   private relayUpdate(
