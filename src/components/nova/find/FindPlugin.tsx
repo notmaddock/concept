@@ -66,6 +66,8 @@ function FindPanel({
   const highlightsRef = useRef<{
     ranges: Highlight
     active: Highlight
+    byMatch: Map<DocumentMatch, Range>
+    activeRange: Range | null
   } | null>(null)
   const editable = useSyncExternalStore(
     (listener) => editor.registerEditableListener(listener),
@@ -98,13 +100,17 @@ function FindPanel({
   useEffect(() => {
     if (!('Highlight' in window) || !('highlights' in CSS)) return
     const ranges = new Highlight()
+    const byMatch = new Map<DocumentMatch, Range>()
     matches.forEach((match) => {
       const range = createDOMRange(editor, match)
-      if (range) ranges.add(range)
+      if (range) {
+        ranges.add(range)
+        byMatch.set(match, range)
+      }
     })
     const active = new Highlight()
     active.priority = 1
-    highlightsRef.current = { active, ranges }
+    highlightsRef.current = { active, ranges, byMatch, activeRange: null }
     CSS.highlights.set('concept-find', ranges)
     CSS.highlights.set('concept-find-active', active)
     return () => {
@@ -114,15 +120,23 @@ function FindPanel({
     }
   }, [editor, matches])
 
-  // Stepping through matches only moves the single active range over the
-  // already highlighted ones instead of rebuilding every match range.
+  // Stepping through matches only moves the single active range between the
+  // inactive and active highlights instead of rebuilding every match range.
   useEffect(() => {
     const highlights = highlightsRef.current
     if (!highlights) return
-    highlights.active.clear()
+    if (highlights.activeRange) {
+      highlights.active.delete(highlights.activeRange)
+      highlights.ranges.add(highlights.activeRange)
+      highlights.activeRange = null
+    }
     if (!activeMatch) return
-    const range = createDOMRange(editor, activeMatch)
-    if (range) highlights.active.add(range)
+    const range = highlights.byMatch.get(activeMatch)
+    if (range) {
+      highlights.ranges.delete(range)
+      highlights.active.add(range)
+      highlights.activeRange = range
+    }
   }, [editor, matches, activeMatch])
 
   useEffect(() => {
