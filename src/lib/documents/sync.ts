@@ -135,6 +135,11 @@ export class DocumentSync {
   private sizeBlocked = false
   private metadataVersion = 0
   private revisionMetadataRequested = false
+  private revisionMetadataCache?: {
+    version: number
+    revision: string
+    size: number
+  }
   private unsubscribePublication?: () => void
   private unsubscribeRealtime?: () => void
   private unsubscribeAssets?: () => void
@@ -264,7 +269,16 @@ export class DocumentSync {
       phase === 'reconciling'
     )
       return
+    const cached = this.revisionMetadataCache
+    if (
+      cached &&
+      this.version === cached.version &&
+      this.saveStatus.revision === cached.revision &&
+      this.saveStatus.size === cached.size
+    )
+      return
     const version = ++this.metadataVersion
+    const docVersion = this.version
     return this.content()
       .then(async (snapshot) => ({
         snapshot,
@@ -272,14 +286,20 @@ export class DocumentSync {
       }))
       .then(({ snapshot, revision }) => {
         if (this.stopped || version !== this.metadataVersion) return
+        const size =
+          snapshot.update.byteLength +
+          snapshot.assets.reduce(
+            (total, asset) => total + asset.descriptor.byteLength,
+            0,
+          )
+        this.revisionMetadataCache = {
+          version: docVersion,
+          revision,
+          size,
+        }
         this.setStatus({
           ...this.saveStatus,
-          size:
-            snapshot.update.byteLength +
-            snapshot.assets.reduce(
-              (size, asset) => size + asset.descriptor.byteLength,
-              0,
-            ),
+          size,
           revision,
         })
       })
@@ -777,9 +797,13 @@ export class DocumentSync {
       const revision = await snapshotRevision(snapshot)
       if (this.isStopped()) return
       if (revision === this.acknowledged) {
-        const generation = this.version
-        this.dirty = await this.differsFrom(revision)
-        this.dirty ||= generation !== this.version
+        if (this.version === snapshotVersion) {
+          this.dirty = false
+        } else {
+          const generation = this.version
+          this.dirty = await this.differsFrom(revision)
+          this.dirty ||= generation !== this.version
+        }
         if (this.dirty) continue
         break
       }
@@ -815,9 +839,13 @@ export class DocumentSync {
           revision,
         })
         this.realtimeProvider?.notifyPublication()
-        const generation = this.version
-        this.dirty = await this.differsFrom(revision)
-        this.dirty ||= generation !== this.version
+        if (this.version === snapshotVersion) {
+          this.dirty = false
+        } else {
+          const generation = this.version
+          this.dirty = await this.differsFrom(revision)
+          this.dirty ||= generation !== this.version
+        }
         this.retryCount = 0
         const lastSyncedAt = Date.now()
         const savedRevision = revision

@@ -41,25 +41,6 @@ export class PageNode extends ElementNode {
     return false
   }
 
-  getPageNumber(): number {
-    const parent = this.getParent()
-    if (parent === null) {
-      return -1
-    }
-    let node = parent.getFirstChild()
-    let index = 0
-    while (node !== null) {
-      if (this.is(node)) {
-        return index + 1
-      }
-      if ($isPageNode(node)) {
-        index++
-      }
-      node = node.getNextSibling()
-    }
-    return -1
-  }
-
   getPageElement(): HTMLElement | null {
     return $getEditor().getElementByKey(this.getKey())
   }

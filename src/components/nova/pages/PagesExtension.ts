@@ -35,7 +35,11 @@ import {
   PageContentNode,
 } from './PageContentNode'
 import { $createPageNode, $isPageNode, PageNode } from './PageNode'
-import { formatPx, pageBoxPx } from './page-layout'
+import {
+  clearPageCssVars,
+  pageBoxPx,
+  setPageCssVars,
+} from './page-layout'
 
 export interface PagesConfig {
   disabled: boolean
@@ -85,6 +89,7 @@ export const PagesExtension = defineExtension({
       if (output.disabled.value) return
 
       let rafId: number | null = null
+      let zoomRafId: number | null = null
       let previousPageKey: NodeKey | null = null
       const fixedPageHeights = new Map<NodeKey, number>()
       const pagesMarkedForMeasurement = new Set<NodeKey>()
@@ -135,7 +140,10 @@ export const PagesExtension = defineExtension({
       // Determines which children from the next page can be pulled back into
       // this page without exceeding the page height. Returns the child nodes
       // that fit, using DOM cloning to simulate the layout.
-      const $getUnderflowingChildren = (node: PageNode) => {
+      const $getUnderflowingChildren = (
+        node: PageNode,
+        currentPageHeight: number,
+      ) => {
         const rootElement = editor.getRootElement()
         if (!rootElement) return []
         const pageElement = node.getPageElement()
@@ -169,22 +177,26 @@ export const PagesExtension = defineExtension({
           pageElement.style.minHeight = ''
           return []
         }
+        const clones: Node[] = []
         let overflowAfterIndex = 0
-        let currentPageHeight = pageElement.scrollHeight
-        while (currentPageHeight < pageHeight) {
-          if (overflowAfterIndex >= nextPageChildNodes.length) break
-          const nextChild =
-            nextPageChildNodes[overflowAfterIndex].cloneNode(true)
-          contentElement.appendChild(nextChild)
-          currentPageHeight = pageElement.scrollHeight
-          if (currentPageHeight > pageHeight) {
-            nextChild.parentNode?.removeChild(nextChild)
-            break
+        try {
+          while (currentPageHeight < pageHeight) {
+            if (overflowAfterIndex >= nextPageChildNodes.length) break
+            const nextChild =
+              nextPageChildNodes[overflowAfterIndex].cloneNode(true)
+            contentElement.appendChild(nextChild)
+            clones.push(nextChild)
+            currentPageHeight = pageElement.scrollHeight
+            if (currentPageHeight > pageHeight) break
+            overflowAfterIndex++
+            fixedPageHeights.set(node.getKey(), currentPageHeight)
           }
-          overflowAfterIndex++
-          fixedPageHeights.set(node.getKey(), currentPageHeight)
+        } finally {
+          for (const clone of clones) {
+            clone.parentNode?.removeChild(clone)
+          }
+          pageElement.style.minHeight = ''
         }
-        pageElement.style.minHeight = ''
         if (overflowAfterIndex === 0) return []
         return nextPageContentChildren.slice(0, overflowAfterIndex)
       }
@@ -192,7 +204,10 @@ export const PagesExtension = defineExtension({
       // Determines which children overflow beyond the page height by
       // temporarily removing DOM nodes from the end until the page fits.
       // Returns the Lexical nodes that should be moved to the next page.
-      const $getOverflowingChildren = (node: PageNode) => {
+      const $getOverflowingChildren = (
+        node: PageNode,
+        currentPageHeight: number,
+      ) => {
         const rootElement = editor.getRootElement()
         if (!rootElement) return []
         const pageElement = node.getPageElement()
@@ -230,7 +245,6 @@ export const PagesExtension = defineExtension({
           pageElement.style.minHeight = ''
           return []
         }
-        let currentPageHeight = pageElement.scrollHeight
         let overflowAfterIndex = children.length - 1
         while (currentPageHeight > pageHeight) {
           if (overflowAfterIndex < 0) break
@@ -241,7 +255,7 @@ export const PagesExtension = defineExtension({
           overflowAfterIndex--
         }
         pageElement.style.minHeight = ''
-        return children.slice(Math.max(overflowAfterIndex, 0) || 1)
+        return children.slice(Math.max(overflowAfterIndex, 1))
       }
 
       // Measures a page's content height and dispatches to $fixOverflow or
@@ -260,19 +274,22 @@ export const PagesExtension = defineExtension({
         if (!pageHeight || !currentPageHeight) return
         if (currentPageHeight === fixedPageHeight) return
         if (currentPageHeight > pageHeight) {
-          $fixOverflow(node)
+          $fixOverflow(node, currentPageHeight)
         } else {
-          $fixUnderflow(node)
+          $fixUnderflow(node, currentPageHeight)
         }
       }
 
       // Moves children that exceed the page height to the next page.
       // If no next page exists, creates one and appends the overflow to it.
-      const $fixOverflow = (node: PageNode) => {
+      const $fixOverflow = (node: PageNode, currentPageHeight: number) => {
         const contentNode = node.getContentNode()
         const childrenSize = contentNode.getChildrenSize()
         if (childrenSize === 1) return
-        const overflowingChildren = $getOverflowingChildren(node)
+        const overflowingChildren = $getOverflowingChildren(
+          node,
+          currentPageHeight,
+        )
         if (!overflowingChildren.length) return
         const nextSibling = node.getNextSibling()
         if ($isPageNode(nextSibling)) {
@@ -292,7 +309,7 @@ export const PagesExtension = defineExtension({
       // Pulls children from the next page to fill remaining space on this page.
       // Removes the next page entirely if all its children were pulled back.
       // Removes the current page if it has no children at all.
-      const $fixUnderflow = (node: PageNode) => {
+      const $fixUnderflow = (node: PageNode, currentPageHeight: number) => {
         const contentNode = node.getContentNode()
         const childrenSize = contentNode.getChildrenSize()
         if (!childrenSize) {
@@ -305,7 +322,10 @@ export const PagesExtension = defineExtension({
         const nextContent = nextSibling.getContentNode()
         const nextPageChildrenSize = nextContent.getChildrenSize()
         if (nextPageChildrenSize === 0) return
-        const underflowingChildren = $getUnderflowingChildren(node)
+        const underflowingChildren = $getUnderflowingChildren(
+          node,
+          currentPageHeight,
+        )
         if (!underflowingChildren.length) return
         contentNode.append(...underflowingChildren)
         if (nextPageChildrenSize !== underflowingChildren.length) return
@@ -332,6 +352,14 @@ export const PagesExtension = defineExtension({
         rootElement.style.zoom = zoom
       }
 
+      const scheduleZoom = () => {
+        if (zoomRafId !== null) return
+        zoomRafId = requestFrame(() => {
+          zoomRafId = null
+          updateZoom()
+        })
+      }
+
       // Reads the current page setup and applies the corresponding CSS custom
       // properties to the root element, or removes them when pageless.
       const updatePageDimensions = () => {
@@ -340,23 +368,10 @@ export const PagesExtension = defineExtension({
           const rootElement = editor.getRootElement()
           if (!rootElement) return
           if (setup.mode === 'paper') {
-            const box = pageBoxPx(setup)
-            rootElement.style.setProperty('--page-width', formatPx(box.width))
-            rootElement.style.setProperty('--page-height', formatPx(box.height))
-            for (const side of ['top', 'right', 'bottom', 'left'] as const) {
-              rootElement.style.setProperty(
-                `--page-margin-${side}`,
-                formatPx(box.margins[side]),
-              )
-            }
-            updateZoom()
+            setPageCssVars(rootElement, pageBoxPx(setup))
+            scheduleZoom()
           } else {
-            rootElement.style.removeProperty('--page-width')
-            rootElement.style.removeProperty('--page-height')
-            rootElement.style.removeProperty('--page-margin-top')
-            rootElement.style.removeProperty('--page-margin-right')
-            rootElement.style.removeProperty('--page-margin-bottom')
-            rootElement.style.removeProperty('--page-margin-left')
+            clearPageCssVars(rootElement)
             rootElement.style.zoom = ''
           }
         })
@@ -502,14 +517,6 @@ export const PagesExtension = defineExtension({
         if (!rootElement) return
         return effect(() => {
           let disposed = false
-          let zoomRafId: number | null = null
-          const scheduleZoom = () => {
-            if (zoomRafId !== null) return
-            zoomRafId = requestFrame(() => {
-              zoomRafId = null
-              updateZoom()
-            })
-          }
           const rootObserver = createResizeObserver(scheduleZoom)
           rootObserver?.observe(rootElement)
 
@@ -737,6 +744,29 @@ export const PagesExtension = defineExtension({
             ),
           )
 
+          // Reconciles the page structure with the current page setup mode.
+          // When defer is true, structural changes are queued as microtasks
+          // so they run after the current mutation batch settles.
+          const reconcilePageStructure = (defer: boolean) => {
+            const setup = editor.getEditorState().read($getPageSetup)
+            const hasPages = editor
+              .getEditorState()
+              .read(() => $getRoot().getChildren().some($isPageNode))
+            if (setup.mode !== 'paper') {
+              if (!hasPages) return
+              if (defer) queueMicrotask(destroyPageStructure)
+              else destroyPageStructure()
+              return
+            }
+            if (hasPages) {
+              resizePages()
+            } else if (defer) {
+              queueMicrotask(fixPageStructure)
+            } else {
+              fixPageStructure()
+            }
+          }
+
           const removeMutationListeners = mergeRegister(
             // Watches for page setup changes on the root node. When the
             // document becomes pageless, destroys the page structure; when it
@@ -751,46 +781,22 @@ export const PagesExtension = defineExtension({
                 )
                 if (!change) return
                 updatePageDimensions()
-                const [pageState] = change
-                if (pageState.mode !== 'paper') {
-                  queueMicrotask(destroyPageStructure)
-                  return
-                }
-                const hasPages = editor
-                  .getEditorState()
-                  .read(() => $getRoot().getChildren().some($isPageNode))
-                if (hasPages) {
-                  resizePages()
-                } else {
-                  queueMicrotask(fixPageStructure)
-                }
+                reconcilePageStructure(true)
               },
             ),
           )
 
           const applyCurrentSetup = () => {
             updatePageDimensions()
-            const setup = editor.getEditorState().read($getPageSetup)
-            const hasPages = editor
-              .getEditorState()
-              .read(() => $getRoot().getChildren().some($isPageNode))
-            if (setup.mode === 'paper') {
-              if (hasPages) {
-                resizePages()
-              } else {
-                fixPageStructure()
-              }
-            } else if (hasPages) {
-              destroyPageStructure()
-            }
+            reconcilePageStructure(false)
           }
 
           applyCurrentSetup()
 
-          // The first measurement can run before Lexical commits the page
-          // DOM (notably when a document reopens directly in paper mode).
-          // Re-measure once after the next frame so mounted content reflows.
-          requestFrame(() => {
+          // Re-measures the paper layout once the root is confirmed current
+          // and connected. Used after the first frame and after web fonts
+          // load, both of which can change line heights after the first reflow.
+          const remeasureIfCurrentPaper = () => {
             if (disposed) return
             if (
               editor.getRootElement() !== rootElement ||
@@ -801,28 +807,17 @@ export const PagesExtension = defineExtension({
             if (editor.getEditorState().read($getPageSetup).mode !== 'paper')
               return
             resizePages()
-          })
+          }
 
-          // Web fonts can change line heights after the first reflow. Once
-          // they are ready, re-measure the current paper layout exactly once.
+          // The first measurement can run before Lexical commits the page
+          // DOM (notably when a document reopens directly in paper mode).
+          requestFrame(remeasureIfCurrentPaper)
+
+          // Web fonts can change line heights after the first reflow.
           const fonts =
             typeof FontFaceSet === 'undefined' ? undefined : document.fonts
           if (fonts) {
-            void fonts.ready.then(() => {
-              if (disposed) return
-              if (
-                editor.getRootElement() !== rootElement ||
-                !rootElement.isConnected
-              ) {
-                return
-              }
-              if (
-                editor.getEditorState().read($getPageSetup).mode !== 'paper'
-              ) {
-                return
-              }
-              resizePages()
-            })
+            void fonts.ready.then(remeasureIfCurrentPaper)
           }
 
           return mergeRegister(
