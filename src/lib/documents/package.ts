@@ -493,17 +493,17 @@ export async function readPackage(
   )
     return fail('Document hash or size mismatch')
   const doc = validateUpdate(update, limits)
-  const declared = new Set([
-    'manifest.json',
-    'document.yjs',
-    ...manifest.assets.map((asset) => asset.path),
-  ])
-  for (const entry of entries)
-    if (!declared.has(entry.path)) fail('Undeclared asset payload')
   const assets: PackageAsset[] = []
   const missing = new Set<AssetId>()
-  const available = new Set<AssetId>()
   try {
+    const declared = new Set([
+      'manifest.json',
+      'document.yjs',
+      ...manifest.assets.map((asset) => asset.path),
+    ])
+    for (const entry of entries)
+      if (!declared.has(entry.path)) fail('Undeclared asset payload')
+    const available = new Set<AssetId>()
     for (const descriptor of manifest.assets) {
       checkSignal(options.signal)
       const entry = inventory.get(descriptor.path)
