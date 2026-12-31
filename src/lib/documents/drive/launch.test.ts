@@ -82,7 +82,14 @@ it('ignores malformed ids and resource keys', () => {
       state({
         action: 'open',
         ids: ['file-1', '', 42],
-        resourceKeys: { 'file-1': 'key-1', '': 'key-2', 'file-2': 7 },
+        resourceKeys: {
+          'file-1': 'key-1',
+          '': 'key-2',
+          'file-2': 7,
+          'file 3': 'key 3',
+          'file-4': 'key\r\nX-Injected: 1',
+          'file-5': 'k'.repeat(201),
+        },
       }),
     ),
   ).toEqual({
