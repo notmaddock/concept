@@ -5,15 +5,11 @@ import {
   $getSelection,
   $isRangeSelection,
   COMMAND_PRIORITY_EDITOR,
-  createCommand,
   defineExtension,
 } from 'lexical'
-import type { LexicalCommand } from 'lexical'
 import { $isColumnLayoutNode } from '../columns/ColumnLayoutNode'
+import { INSERT_PAGE_BREAK } from './commands'
 import { $createPageBreakNode, PageBreakNode } from './PageBreakNode'
-
-export const INSERT_PAGE_BREAK: LexicalCommand<void> =
-  createCommand('INSERT_PAGE_BREAK')
 
 export const PageBreakExtension = defineExtension({
   name: '@concept/page-break',

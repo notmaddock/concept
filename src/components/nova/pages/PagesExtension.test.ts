@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { $setPageSetup, DEFAULT_PAGE_SETUP } from '#/lib/documents/page-setup'
 import type { PageSetup } from '#/lib/documents/page-setup'
 import { $createPageBreakNode, $isPageBreakNode } from './PageBreakNode'
-import { INSERT_PAGE_BREAK } from './PageBreakExtension'
+import { INSERT_PAGE_BREAK } from './commands'
 import { $isPageNode } from './PageNode'
 import { PagesExtension } from './PagesExtension'
 
