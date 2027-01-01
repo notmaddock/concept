@@ -105,6 +105,11 @@ export function Nova({
       <ImagePlugin />
       <ImageClipboardPlugin />
       {editorRef && <EditorRefPlugin editorRef={editorRef} />}
+      {/* Flex column so the content root (flex-1) fills the sheet: its
+          percentage min-height cannot resolve against this flex-grown
+          wrapper. Keep every other in-flow child zero-height — a grid or
+          block wrapper would shrink the root back to its text and clicks
+          on empty page areas would stop focusing the editor. */}
       <div
         className="relative flex min-h-full w-full grow flex-col"
         ref={setAnchorElement}
