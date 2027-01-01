@@ -27,16 +27,28 @@ function sameTarget(
       first?.tableKey === second?.tableKey &&
       first?.headerRow === second?.headerRow &&
       first?.headerColumn === second?.headerColumn &&
-      first?.mergedCell === second?.mergedCell)
+      first?.mergedCell === second?.mergedCell &&
+      first?.rowCount === second?.rowCount &&
+      first?.columnCount === second?.columnCount)
   )
 }
 
-const insertionActions = [
-  ['row-before', 'Insert row above'],
-  ['row-after', 'Insert row below'],
-  ['column-before', 'Insert column before'],
-  ['column-after', 'Insert column after'],
-] as const
+function insertionActions(target: TableActionTarget) {
+  const rows = target.rowCount
+  const columns = target.columnCount
+  return [
+    ['row-before', rows > 1 ? `Insert ${rows} rows above` : 'Insert row above'],
+    ['row-after', rows > 1 ? `Insert ${rows} rows below` : 'Insert row below'],
+    [
+      'column-before',
+      columns > 1 ? `Insert ${columns} columns before` : 'Insert column before',
+    ],
+    [
+      'column-after',
+      columns > 1 ? `Insert ${columns} columns after` : 'Insert column after',
+    ],
+  ] as const
+}
 
 const deletionActions = [
   ['delete-row', 'Delete selected rows'],
@@ -187,7 +199,7 @@ export function TableActionsPlugin() {
               className="pointer-events-auto w-52"
               finalFocus={() => editor.getRootElement()}
             >
-              {insertionActions.map(([action, label]) => (
+              {insertionActions(visibleTarget).map(([action, label]) => (
                 <DropdownMenuItem key={action} onClick={() => run(action)}>
                   {label}
                 </DropdownMenuItem>
