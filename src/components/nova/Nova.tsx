@@ -105,7 +105,10 @@ export function Nova({
       <ImagePlugin />
       <ImageClipboardPlugin />
       {editorRef && <EditorRefPlugin editorRef={editorRef} />}
-      <div className="relative min-h-full w-full grow" ref={setAnchorElement}>
+      <div
+        className="relative flex min-h-full w-full grow flex-col"
+        ref={setAnchorElement}
+      >
         <NovaContentEditable />
         <TableControlsPlugin />
         {cursorsContainerRef && (
