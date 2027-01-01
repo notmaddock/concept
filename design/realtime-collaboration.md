@@ -341,5 +341,8 @@ alarm only while sockets are attached, cadence backoff, relay after wake-up,
 capability persistence). The `src/lib/documents/realtime/*.test.ts` files cover
 tickets, capabilities, the Drive verifier, the room, the WebSocket provider, and
 the awareness bridge. `DocumentAccessStatus.test.tsx` covers the permissions
-indicator. The HTTP adapter in `ticket.server.ts` and the `/api/realtime/socket`
-route are not covered directly.
+indicator. The `/api/realtime/socket` route guards (deployment availability,
+WebSocket upgrade, same-origin enforcement, fileId/ticket presence, and Durable
+Object forwarding, including that rejected origins never reach the Durable
+Object) are covered in `src/worker/realtime-do.test.ts`. The HTTP adapter in
+`ticket.server.ts` is not covered directly.

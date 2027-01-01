@@ -838,7 +838,9 @@ describe('/api/realtime/socket route guards', () => {
     mutableEnv.REALTIME = {}
     const request = new Request(
       'http://localhost/api/realtime/socket?ticket=t1',
-      { headers: { Upgrade: 'websocket' } },
+      {
+        headers: { Upgrade: 'websocket', Origin: 'http://localhost' },
+      },
     )
     const response = await handleGet({ request })
     expect(response.status).toBe(400)
@@ -849,7 +851,9 @@ describe('/api/realtime/socket route guards', () => {
     mutableEnv.REALTIME = {}
     const request = new Request(
       'http://localhost/api/realtime/socket?fileId=f1',
-      { headers: { Upgrade: 'websocket' } },
+      {
+        headers: { Upgrade: 'websocket', Origin: 'http://localhost' },
+      },
     )
     const response = await handleGet({ request })
     expect(response.status).toBe(400)
@@ -866,10 +870,38 @@ describe('/api/realtime/socket route guards', () => {
     }
     const request = new Request(
       'http://localhost/api/realtime/socket?fileId=f1&ticket=t1',
-      { headers: { Upgrade: 'websocket' } },
+      {
+        headers: { Upgrade: 'websocket', Origin: 'http://localhost' },
+      },
     )
     const response = await handleGet({ request })
     expect(response.status).toBe(101)
     expect(fetchMock).toHaveBeenCalledWith(request)
   })
+
+  it.each([
+    ['missing', undefined],
+    ['empty', ''],
+    ['"null"', 'null'],
+    ['cross-origin', 'https://evil.example.com'],
+  ])(
+    'returns 403 and never reaches the Durable Object when Origin is %s',
+    async (_label, origin) => {
+      const fetchMock = vi.fn()
+      mutableEnv.REALTIME = {
+        idFromName: vi.fn((name: string) => ({ toString: () => name })),
+        get: vi.fn(() => ({ fetch: fetchMock })),
+      }
+      const headers: Record<string, string> = { Upgrade: 'websocket' }
+      if (origin !== undefined) headers.Origin = origin
+      const request = new Request(
+        'http://localhost/api/realtime/socket?fileId=f1&ticket=t1',
+        { headers },
+      )
+      const response = await handleGet({ request })
+      expect(response.status).toBe(403)
+      expect(await response.text()).toBe('Invalid request origin.')
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
 })
