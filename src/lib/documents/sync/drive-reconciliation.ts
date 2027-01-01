@@ -57,9 +57,7 @@ export interface DriveReconcilerOptions {
 
 export interface DriveReconciler {
   readonly etag: string | undefined
-  readonly acknowledged: string | undefined
   readonly remoteFilename: string | undefined
-  setEtag: (etag: string | undefined) => void
   download: (initial?: DriveFileVersion) => Promise<void>
   run: (checkRemote: boolean) => Promise<void>
 }
@@ -350,14 +348,8 @@ export function createDriveReconciler(
     get etag() {
       return etag
     },
-    get acknowledged() {
-      return acknowledged
-    },
     get remoteFilename() {
       return remoteFilename
-    },
-    setEtag: (value: string | undefined) => {
-      etag = value
     },
     download,
     run,

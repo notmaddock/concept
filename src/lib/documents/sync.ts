@@ -288,6 +288,10 @@ export class DocumentSync {
       this.realtimeManager.subscribePreference()
       await this.realtimeManager.applyLiveCollaboration()
     }
+    // PRE-EXISTING RACE (do not fix here — separate PR): if stop() runs while
+    // the await above is pending, start() resumes below and registers
+    // listeners after stop() has already cleaned up. A stopped check is needed
+    // after each await in this method.
     document.addEventListener('visibilitychange', this.visibilityChanged)
     this.assetRecovery.scheduleMissingCheck()
     if (this.info.drive)

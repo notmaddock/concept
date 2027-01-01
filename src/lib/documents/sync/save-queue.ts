@@ -19,7 +19,6 @@ export interface SaveQueue {
   requestUrgentSave: () => void
   cancel: () => void
   setSizeBlocked: (blocked: boolean) => void
-  clearFollowUpFlags: () => void
   scheduleRetry: () => void
   resetRetry: () => void
   drain: () => Promise<void>
@@ -109,11 +108,6 @@ export function createSaveQueue(options: SaveQueueOptions): SaveQueue {
     }
   }
 
-  const clearFollowUpFlags = () => {
-    urgent = false
-    reconcileAgain = false
-  }
-
   const scheduleRetry = () => {
     clearTimeout(idle)
     idle = setTimeout(
@@ -142,7 +136,6 @@ export function createSaveQueue(options: SaveQueueOptions): SaveQueue {
     requestUrgentSave,
     cancel,
     setSizeBlocked,
-    clearFollowUpFlags,
     scheduleRetry,
     resetRetry,
     drain,
