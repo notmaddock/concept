@@ -250,13 +250,9 @@ export const formatSections = [
   },
   {
     id: 'reset',
-    label: 'Clear formatting',
+    label: 'Reset formatting',
     icon: RemoveFormattingIcon,
     choices: [
-      choice('clear-text', 'Clear text formatting', {
-        kind: 'clear',
-        value: 'text',
-      }),
       choice('clear-paragraph', 'Reset paragraph formatting', {
         kind: 'clear',
         value: 'paragraph',

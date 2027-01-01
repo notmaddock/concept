@@ -40,7 +40,7 @@ export function NovaContentEditable() {
         })
       }}
       data-document-content
-      className="min-h-full w-full outline-none"
+      className="min-h-full w-full flex-1 outline-none"
       style={{
         padding: contentPadding,
       }}

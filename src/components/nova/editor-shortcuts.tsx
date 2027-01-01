@@ -238,10 +238,7 @@ function bindingKeys(binding: Binding, mac: boolean) {
 export function getEditorActionShortcut(
   id: string,
 ): ActionShortcut | undefined {
-  const shortcut = editorShortcuts.find(
-    (entry) =>
-      entry.id === (id === 'format-clear-text' ? 'clear-formatting' : id),
-  )
+  const shortcut = editorShortcuts.find((entry) => entry.id === id)
   if (!shortcut) return undefined
   return {
     keys: bindingKeys(platformBindings(shortcut, false)[0], false),

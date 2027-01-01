@@ -6,7 +6,13 @@ import { useFormatActions } from '#/components/documents/navigation-menus/use-fo
 import { FormatOptionsPopover, toolbarActions } from './FormatOptions'
 import { MoreFormatting } from './MoreFormatting'
 import type { LexicalEditor, TextFormatType } from 'lexical'
-import { Bold, Italic, Underline, LinkIcon } from 'lucide-react'
+import {
+  Bold,
+  Italic,
+  Underline,
+  LinkIcon,
+  RemoveFormatting,
+} from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { OPEN_LINK_DIALOG_COMMAND } from '../LinkPlugin/commands'
@@ -139,6 +145,12 @@ export function FloatingTextFormatToolbar({
       />
       <ColorSelect sectionId="text-color" editor={editor} />
       <ColorSelect sectionId="highlight" editor={editor} />
+      <FormatIcon
+        label="Clear formatting"
+        actionId="clear-formatting"
+        icon={RemoveFormatting}
+        onClick={() => void run({ kind: 'clear', value: 'text' })}
+      />
       {!isMobile && moreControl}
     </div>
   )
