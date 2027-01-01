@@ -15,8 +15,16 @@ import { handleGet } from '#/routes/api/realtime/$'
 // configurable per test so a revalidation pass can downgrade or revoke a user.
 const { verifyState, verifyCalls } = vi.hoisted(() => {
   type Verdict = { view: boolean; edit: boolean; comment: boolean }
-  const state: { result: Verdict | undefined } = {
+  const state: {
+    result: Verdict | undefined
+    /** When set, verify() waits on this promise before resolving. */
+    gate: Promise<void> | null
+    /** Called synchronously when verify() is entered. */
+    onStart: (() => void) | null
+  } = {
     result: { view: true, edit: true, comment: false },
+    gate: null,
+    onStart: null,
   }
   const calls: Array<{ fileId: string; userId: string }> = []
   return { verifyState: state, verifyCalls: calls }
@@ -26,6 +34,8 @@ vi.mock('#/lib/documents/realtime/drive.server', () => ({
   createDriveVerifier: () => ({
     verify: async (fileId: string, userId: string) => {
       verifyCalls.push({ fileId, userId })
+      verifyState.onStart?.()
+      if (verifyState.gate) await verifyState.gate
       return verifyState.result
     },
   }),
@@ -66,6 +76,7 @@ function createState() {
       put: async (key: string, value: unknown) => {
         values.set(key, value)
       },
+      delete: async (key: string) => values.delete(key),
     },
     acceptWebSocket: (ws: FakeWebSocket) => {
       ws.accepted = true
@@ -141,11 +152,17 @@ async function ticketFor(userId: string, capabilities: DocumentCapabilities) {
   )
 }
 
-function upgradeRequest(ticket: string) {
-  return new Request(
-    `https://concept.test/socket?fileId=${fileId}&ticket=${encodeURIComponent(ticket)}`,
-    { headers: { Upgrade: 'websocket' } },
-  )
+function upgradeRequest(ticket?: string) {
+  const query = ticket
+    ? `fileId=${fileId}&ticket=${encodeURIComponent(ticket)}`
+    : `fileId=${fileId}`
+  return new Request(`https://concept.test/socket?${query}`, {
+    headers: { Upgrade: 'websocket' },
+  })
+}
+
+function helloMessage(ticket: string) {
+  return encodeControlMessage({ type: 'hello', protocol: 1, ticket })
 }
 
 /** A real Yjs update frame, so the room's applyUpdate cannot swallow it. */
@@ -306,6 +323,383 @@ describe('DocumentRealtimeDO hibernation', () => {
       userId: 'u1',
       capabilities: editorCaps,
     })
+  })
+})
+
+describe('DocumentRealtimeDO first-message authentication', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('WebSocketPair', function WebSocketPair() {
+      return { 0: new FakeWebSocket(), 1: new FakeWebSocket() }
+    })
+    vi.stubGlobal(
+      'Response',
+      function Response(
+        _body: unknown,
+        init?: {
+          status?: number
+          webSocket?: unknown
+        },
+      ) {
+        return { status: init?.status, webSocket: init?.webSocket }
+      },
+    )
+    verifyCalls.length = 0
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    verifyCalls.length = 0
+    verifyState.gate = null
+    verifyState.onStart = null
+  })
+
+  it('accepts a ticket-free upgrade as pending and arms the auth deadline', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    const response = await doInstance.fetch(upgradeRequest())
+    expect(response.status).toBe(101)
+    const [socket] = harness.sockets
+    expect(socket.accepted).toBe(true)
+    expect(socket.deserializeAttachment()).toMatchObject({ state: 'pending' })
+    // Nothing is sent and nobody enters the room before the hello.
+    expect(socket.sent).toHaveLength(0)
+    expect(harness.alarmAt()).toBe(Date.now() + realtimePolicy.authTimeoutMs)
+    // The deadline rides the storage alarm, never a hibernation-blocking timer.
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('admits a pending socket when a valid hello arrives', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    await doInstance.webSocketMessage(
+      socket as never,
+      helloMessage(await ticketFor('u1', editorCaps)),
+    )
+    expect(socket.deserializeAttachment()).toMatchObject({
+      userId: 'u1',
+      capabilities: editorCaps,
+    })
+    expect(socket.sent).toContainEqual(
+      encodeControlMessage({ type: 'admitted', capabilities: editorCaps }),
+    )
+    // Admission schedules revalidation on the fast cadence.
+    expect(harness.alarmAt()).toBe(
+      Date.now() + realtimePolicy.revalidationIntervalMs,
+    )
+  })
+
+  it('closes with 4401 when the hello ticket is invalid', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    await doInstance.webSocketMessage(
+      socket as never,
+      helloMessage('v1.bad.bad'),
+    )
+    expect(socket.closed).toEqual({ code: 4401, reason: 'invalid ticket' })
+    expect(socket.deserializeAttachment()).toBeNull()
+    expect(harness.alarmAt()).toBeNull()
+  })
+
+  it('closes with 4401 when the hello deadline passes', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    vi.setSystemTime(Date.now() + realtimePolicy.authTimeoutMs + 1)
+    await harness.runAlarm(doInstance)
+    expect(socket.closed).toEqual({
+      code: 4401,
+      reason: 'authentication timeout',
+    })
+    expect(socket.deserializeAttachment()).toBeNull()
+    expect(harness.alarmAt()).toBeNull()
+  })
+
+  it('rejects a hello that arrives after the deadline even if the alarm is delayed', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    // Keep the room resident with an admitted client so no wake-up rebuild
+    // intervenes; the receipt-path deadline check must fire on its own.
+    await doInstance.fetch(upgradeRequest(await ticketFor('u1', editorCaps)))
+    await doInstance.fetch(upgradeRequest())
+    const pending = [...harness.sockets][1]
+    vi.setSystemTime(Date.now() + realtimePolicy.authTimeoutMs + 1)
+    await doInstance.webSocketMessage(
+      pending as never,
+      helloMessage(await ticketFor('u2', editorCaps)),
+    )
+    expect(pending.closed?.code).toBe(4401)
+    expect(pending.deserializeAttachment()).toBeNull()
+  })
+
+  it('closes a pending socket whose first frame is not a hello', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    await doInstance.webSocketMessage(socket as never, updateFrame())
+    expect(socket.closed?.code).toBe(4401)
+    expect(socket.deserializeAttachment()).toBeNull()
+    expect(harness.alarmAt()).toBeNull()
+  })
+
+  it('does not relay room traffic to or from a pending socket', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest(await ticketFor('u1', editorCaps)))
+    await doInstance.fetch(upgradeRequest())
+    const [admitted, pending] = [...harness.sockets]
+    pending.sent = []
+    await doInstance.webSocketMessage(admitted as never, updateFrame())
+    expect(pending.sent).toHaveLength(0)
+
+    // A pending socket's own frames never reach the room either.
+    admitted.sent = []
+    await doInstance.webSocketMessage(pending as never, updateFrame())
+    expect(admitted.sent).toHaveLength(0)
+    expect(pending.closed?.code).toBe(4401)
+  })
+
+  it('does not revalidate Drive while only pending sockets are attached', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    expect(verifyCalls).toHaveLength(0)
+    vi.setSystemTime(Date.now() + realtimePolicy.authTimeoutMs)
+    await harness.runAlarm(doInstance)
+    expect(verifyCalls).toHaveLength(0)
+  })
+
+  it('preserves a pending authentication across hibernation', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    // Hibernation discards the in-memory room; the runtime keeps the socket
+    // and its pending attachment, so the woken object can still admit it.
+    const woken = createDo(harness)
+    await woken.webSocketMessage(
+      socket as never,
+      helloMessage(await ticketFor('u1', editorCaps)),
+    )
+    expect(socket.deserializeAttachment()).toMatchObject({
+      userId: 'u1',
+      capabilities: editorCaps,
+    })
+    expect(socket.sent).toContainEqual(
+      encodeControlMessage({ type: 'admitted', capabilities: editorCaps }),
+    )
+  })
+
+  it('does not rearm an expired hello deadline while Drive verification is in flight', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+
+    // Gate the Drive check so verification outlasts the hello deadline.
+    let release!: () => void
+    verifyState.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    verifyState.onStart = markStarted
+
+    const hello = doInstance.webSocketMessage(
+      socket as never,
+      helloMessage(await ticketFor('u1', editorCaps)),
+    )
+    // Wait until the verifier itself has been entered, so the socket is
+    // genuinely mid-verification rather than a few microtasks in.
+    await started
+    expect(socket.deserializeAttachment()).toMatchObject({
+      state: 'authenticating',
+    })
+
+    // The check is still running once the hello deadline passes.
+    vi.setSystemTime(Date.now() + realtimePolicy.authTimeoutMs + 1)
+
+    // A second pending connection forces an alarm recomputation. The
+    // authenticating socket's expired deadline must not be scheduled: an
+    // alarm armed in the past fires immediately and re-arms itself in a
+    // tight wake-up loop.
+    await doInstance.fetch(upgradeRequest())
+    const pendingDeadline = Date.now() + realtimePolicy.authTimeoutMs
+    expect(harness.alarmAt()).toBe(pendingDeadline)
+
+    // Running the alarm recomputes the schedule again; it must stay in the
+    // future, at the pending socket's deadline.
+    await harness.runAlarm(doInstance)
+    expect(harness.alarmAt()).toBe(pendingDeadline)
+    expect(harness.alarmAt()!).toBeGreaterThan(Date.now())
+
+    // The in-flight verification still completes and admits the socket.
+    release()
+    await hello
+    expect(socket.deserializeAttachment()).toMatchObject({ userId: 'u1' })
+  })
+
+  it('does not restore a socket that disconnected during Drive verification', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+
+    let release!: () => void
+    verifyState.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    verifyState.onStart = markStarted
+
+    const hello = doInstance.webSocketMessage(
+      socket as never,
+      helloMessage(await ticketFor('u1', editorCaps)),
+    )
+    await started
+    expect(socket.deserializeAttachment()).toMatchObject({
+      state: 'authenticating',
+    })
+
+    // The client disconnects while the Drive check is in flight: the runtime
+    // closes the socket and fires webSocketClose, and the DO clears the
+    // attachment and deletes the alarm.
+    socket.close(1001, 'going away')
+    await doInstance.webSocketClose(socket as never)
+    expect(socket.deserializeAttachment()).toBeNull()
+    expect(harness.alarmAt()).toBeNull()
+
+    // Verification completes afterwards. The dead socket must stay cleared:
+    // no attachment restore, no re-armed alarm, no recorded activity.
+    release()
+    await hello
+    expect(socket.deserializeAttachment()).toBeNull()
+    expect(harness.alarmAt()).toBeNull()
+    expect(harness.values.get('lastActiveAt')).toBeUndefined()
+  })
+
+  it('still admits a legacy query-ticket upgrade without waiting for a hello', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    const response = await doInstance.fetch(
+      upgradeRequest(await ticketFor('u1', editorCaps)),
+    )
+    expect(response.status).toBe(101)
+    const [socket] = harness.sockets
+    expect(socket.deserializeAttachment()).toMatchObject({
+      userId: 'u1',
+      capabilities: editorCaps,
+    })
+    expect(socket.sent).toContainEqual(
+      encodeControlMessage({ type: 'admitted', capabilities: editorCaps }),
+    )
+  })
+
+  it('rejects a first message that exceeds the size bound', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    const oversized = JSON.stringify({
+      type: 'hello',
+      protocol: 1,
+      ticket: 'x'.repeat(realtimePolicy.maxFirstMessageBytes),
+    })
+    await doInstance.webSocketMessage(socket as never, oversized)
+    expect(socket.closed?.code).toBe(4401)
+    expect(socket.deserializeAttachment()).toBeNull()
+  })
+
+  it('measures the first-message limit in UTF-8 bytes, not UTF-16 code units', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    // '€' is one UTF-16 code unit but three UTF-8 bytes, so this frame sits
+    // under the cap in code units yet over it in bytes.
+    const multibyte = '\u20ac'.repeat(6_000)
+    expect(multibyte.length).toBeLessThanOrEqual(
+      realtimePolicy.maxFirstMessageBytes,
+    )
+    expect(new TextEncoder().encode(multibyte).byteLength).toBeGreaterThan(
+      realtimePolicy.maxFirstMessageBytes,
+    )
+    await doInstance.webSocketMessage(socket as never, multibyte)
+    expect(socket.closed).toEqual({
+      code: 4401,
+      reason: 'first message too large',
+    })
+    expect(socket.deserializeAttachment()).toBeNull()
+  })
+
+  it('accepts a first message at exactly the UTF-8 byte cap', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    const atCap = 'a'.repeat(realtimePolicy.maxFirstMessageBytes)
+    await doInstance.webSocketMessage(socket as never, atCap)
+    // Not a hello, so it is closed for that reason — but not for size.
+    expect(socket.closed).toEqual({ code: 4401, reason: 'expected hello' })
+  })
+
+  it('bounds the number of pending connections', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    for (let index = 0; index < realtimePolicy.maxPendingConnections; index++)
+      await doInstance.fetch(upgradeRequest())
+    expect(harness.sockets.size).toBe(realtimePolicy.maxPendingConnections)
+    // The next ticket-free upgrade is refused before accepting a socket.
+    const response = await doInstance.fetch(upgradeRequest())
+    expect(response.status).toBe(429)
+    expect(harness.sockets.size).toBe(realtimePolicy.maxPendingConnections)
+  })
+
+  it('does not erase revalidation for admitted sockets when a pending auth fails after a migration', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    // Admit a client through the legacy path so the room has a live socket
+    // and a scheduled revalidation.
+    await doInstance.fetch(upgradeRequest(await ticketFor('u1', editorCaps)))
+    const [admitted] = [...harness.sockets]
+    expect(harness.alarmAt()).not.toBeNull()
+    expect(harness.values.get('revalidationAt')).toBeDefined()
+
+    // Simulate a room restored from a previous deployment: the revalidationAt
+    // key did not exist yet, but the admitted socket and the alarm did.
+    harness.values.delete('revalidationAt')
+
+    // A pending socket connects and its auth fails. The failed join must not
+    // compute Infinity and delete the alarm that protects the admitted client.
+    await doInstance.fetch(upgradeRequest())
+    const pending = [...harness.sockets][1]
+    await doInstance.webSocketMessage(
+      pending as never,
+      helloMessage('v1.bad.bad'),
+    )
+    expect(pending.closed?.code).toBe(4401)
+
+    // The alarm survives and revalidation still runs for the admitted client.
+    expect(harness.alarmAt()).not.toBeNull()
+    expect(harness.values.get('revalidationAt')).toBeDefined()
+
+    verifyCalls.length = 0
+    vi.setSystemTime(Date.now() + realtimePolicy.revalidationIntervalMs)
+    await harness.runAlarm(doInstance)
+    expect(verifyCalls.length).toBeGreaterThan(0)
+    expect(admitted.closed).toBeUndefined()
   })
 })
 
@@ -521,6 +915,8 @@ describe('DocumentRealtimeDO capability persistence', () => {
     const [socket] = harness.sockets
 
     const serialize = vi.spyOn(socket, 'serializeAttachment')
+    // Fire at the scheduled pass so revalidation actually runs.
+    vi.setSystemTime(Date.now() + realtimePolicy.revalidationIntervalMs)
     await harness.runAlarm(doInstance)
 
     // Revalidation runs every minute; an unchanged verdict must not cost a
@@ -696,22 +1092,20 @@ describe('DocumentRealtimeDO resident room state preservation', () => {
     expect(socket2.sent).toContainEqual(new Uint8Array(awareness))
   })
 
-  it('preserves verdict cache within TTL so revalidations do not re-verify Drive', async () => {
+  it('runs revalidation only when the scheduled pass comes due', async () => {
     const harness = createState()
     const doInstance = createDo(harness)
     await doInstance.fetch(upgradeRequest(await ticketFor('u1', editorCaps)))
     expect(verifyCalls.length).toBe(1)
 
-    // Run alarm 5 seconds later (within 30s TTL)
+    // An alarm that fires before the scheduled pass does no Drive work.
     vi.setSystemTime(Date.now() + 5_000)
     await harness.runAlarm(doInstance)
-    // Drive was not queried again because verdict cache was preserved
     expect(verifyCalls.length).toBe(1)
 
-    // Advance past TTL
-    vi.setSystemTime(Date.now() + realtimePolicy.verdictCacheTtlMs + 1_000)
+    // The scheduled pass re-checks Drive once the verdict TTL has elapsed.
+    vi.setSystemTime(Date.now() + realtimePolicy.revalidationIntervalMs)
     await harness.runAlarm(doInstance)
-    // Drive was queried again after cache expiration
     expect(verifyCalls.length).toBe(2)
   })
 
@@ -838,22 +1232,32 @@ describe('/api/realtime/socket route guards', () => {
     mutableEnv.REALTIME = {}
     const request = new Request(
       'http://localhost/api/realtime/socket?ticket=t1',
-      { headers: { Upgrade: 'websocket' } },
+      {
+        headers: { Upgrade: 'websocket', Origin: 'http://localhost' },
+      },
     )
     const response = await handleGet({ request })
     expect(response.status).toBe(400)
     expect(await response.text()).toBe('Missing fileId.')
   })
 
-  it('returns 400 when ticket is missing', async () => {
-    mutableEnv.REALTIME = {}
+  it('forwards a ticket-free WebSocket request to the Durable Object', async () => {
+    const fetchMock = vi.fn(
+      async () => ({ status: 101 }) as unknown as Response,
+    )
+    mutableEnv.REALTIME = {
+      idFromName: vi.fn((name: string) => ({ toString: () => name })),
+      get: vi.fn(() => ({ fetch: fetchMock })),
+    }
     const request = new Request(
       'http://localhost/api/realtime/socket?fileId=f1',
-      { headers: { Upgrade: 'websocket' } },
+      {
+        headers: { Upgrade: 'websocket', Origin: 'http://localhost' },
+      },
     )
     const response = await handleGet({ request })
-    expect(response.status).toBe(400)
-    expect(await response.text()).toBe('Missing ticket.')
+    expect(response.status).toBe(101)
+    expect(fetchMock).toHaveBeenCalledWith(request)
   })
 
   it('forwards valid WebSocket request to Durable Object', async () => {
@@ -866,10 +1270,38 @@ describe('/api/realtime/socket route guards', () => {
     }
     const request = new Request(
       'http://localhost/api/realtime/socket?fileId=f1&ticket=t1',
-      { headers: { Upgrade: 'websocket' } },
+      {
+        headers: { Upgrade: 'websocket', Origin: 'http://localhost' },
+      },
     )
     const response = await handleGet({ request })
     expect(response.status).toBe(101)
     expect(fetchMock).toHaveBeenCalledWith(request)
   })
+
+  it.each([
+    ['missing', undefined],
+    ['empty', ''],
+    ['"null"', 'null'],
+    ['cross-origin', 'https://evil.example.com'],
+  ])(
+    'returns 403 and never reaches the Durable Object when Origin is %s',
+    async (_label, origin) => {
+      const fetchMock = vi.fn()
+      mutableEnv.REALTIME = {
+        idFromName: vi.fn((name: string) => ({ toString: () => name })),
+        get: vi.fn(() => ({ fetch: fetchMock })),
+      }
+      const headers: Record<string, string> = { Upgrade: 'websocket' }
+      if (origin !== undefined) headers.Origin = origin
+      const request = new Request(
+        'http://localhost/api/realtime/socket?fileId=f1&ticket=t1',
+        { headers },
+      )
+      const response = await handleGet({ request })
+      expect(response.status).toBe(403)
+      expect(await response.text()).toBe('Invalid request origin.')
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
 })

@@ -23,6 +23,16 @@ export const realtimePolicy = {
   verdictCacheTtlMs: 30_000,
   /** Lifetime of a join ticket. */
   ticketTtlMs: 300_000,
+  /**
+   * How long a socket may wait for its first-message `hello` before the DO
+   * closes it with 4401. Enforced with the storage alarm, never a timer, so
+   * pending sockets cannot keep the object resident.
+   */
+  authTimeoutMs: 10_000,
+  /** Maximum number of simultaneously pending (pre-hello) sockets per room. */
+  maxPendingConnections: 64,
+  /** Maximum size in bytes of the first message on a pending socket. */
+  maxFirstMessageBytes: 16_384,
   /** How often pending Yjs updates are batched and sent over the WebSocket. */
   updateIntervalMs: 150,
   /** How often awareness (presence/cursor) state is sent. */

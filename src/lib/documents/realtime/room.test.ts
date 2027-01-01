@@ -175,6 +175,37 @@ describe('DocumentRoom admission', () => {
     ).resolves.toBe(false)
   })
 
+  it('runs onRegistered after registering but before sending admitted', async () => {
+    const verifier = makeVerifier({ 'user-1': editorCaps })
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+    let sentAtCallback = -1
+    const admitted = await room.admit(
+      socket,
+      await ticketFor('user-1', editorCaps),
+      (client) => {
+        // The client is already registered, but no acknowledgement has gone
+        // out yet — the DO persists the socket attachment in this window.
+        sentAtCallback = socket.sent.length
+        expect(room.client('s1')).toEqual({
+          userId: client.userId,
+          capabilities: client.capabilities,
+        })
+      },
+    )
+    expect(admitted).toBe(true)
+    expect(sentAtCallback).toBe(0)
+    expect(socket.lastControl()).toEqual({
+      type: 'admitted',
+      capabilities: editorCaps,
+    })
+  })
+
   it('never calls Drive per connection', async () => {
     const verifier = makeVerifier({ 'user-1': editorCaps })
     const room = new DocumentRoom({
@@ -189,6 +220,140 @@ describe('DocumentRoom admission', () => {
     room.receive('s1', updateMessage(encodeStateAsUpdate(new Doc())))
     room.receive('s1', syncStep1(new Doc()))
     expect(verifier.calls).toHaveLength(1)
+  })
+
+  it('keeps the joining client outside the room until the Drive check settles', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    const verifier: DriveVerifier & { calls: unknown[] } = {
+      calls: [],
+      async verify() {
+        verifier.calls.push(1)
+        // Signal from inside the gated check: the assertions below must run
+        // once verification is genuinely in flight, not merely after a few
+        // microtasks — otherwise they would also pass against an
+        // implementation that registers and acknowledges the client before
+        // checking Drive.
+        markStarted()
+        await gate
+        return editorCaps
+      },
+    }
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+
+    // Start admission; the Drive check is gated so we can inspect the room
+    // while it is pending.
+    const admission = room.admit(socket, await ticketFor('user-1', editorCaps))
+    // Wait for the Drive check itself to start before asserting room state.
+    await started
+
+    // While the check is in flight the client is not yet in the room and no
+    // acknowledgement has been sent.
+    expect(room.clientCount()).toBe(0)
+    expect(room.client('s1')).toBeUndefined()
+    expect(socket.sent).toHaveLength(0)
+
+    release()
+    await expect(admission).resolves.toBe(true)
+    expect(room.clientCount()).toBe(1)
+    expect(socket.lastControl()).toEqual({
+      type: 'admitted',
+      capabilities: editorCaps,
+    })
+  })
+
+  it('refuses admission when Drive reports no access, without admitting first', async () => {
+    const verifier = makeVerifier({ 'user-1': undefined })
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+    // The ticket itself grants view, but Drive now says no access.
+    await expect(
+      room.admit(socket, await ticketFor('user-1', editorCaps)),
+    ).resolves.toBe(false)
+    // Rejected outright: never registered, never acknowledged as admitted.
+    expect(room.clientCount()).toBe(0)
+    expect(socket.closed?.code).toBe(4403)
+    const controls = socket.sent.filter(
+      (data): data is string => typeof data === 'string',
+    )
+    expect(controls.some((data) => data.includes('"admitted"'))).toBe(false)
+    // A 'revoked' message with all capabilities disabled is sent before the
+    // close so a reconnecting client clears stale permissions from its
+    // previous session.
+    expect(socket.lastControl()).toEqual({
+      type: 'revoked',
+      capabilities: { view: false, edit: false, comment: false },
+    })
+  })
+
+  it('admits with Drive-revalidated capabilities rather than ticket capabilities', async () => {
+    // The ticket grants edit, but Drive now reports view-only. The client must
+    // enter the room at the revalidated level, not the ticket level.
+    const verifier = makeVerifier({ 'user-1': viewerCaps })
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+    let persisted: unknown
+    await expect(
+      room.admit(socket, await ticketFor('user-1', editorCaps), (client) => {
+        persisted = client
+      }),
+    ).resolves.toBe(true)
+    expect(socket.lastControl()).toEqual({
+      type: 'admitted',
+      capabilities: viewerCaps,
+    })
+    expect(persisted).toMatchObject({ capabilities: viewerCaps })
+    expect(room.client('s1')?.capabilities).toEqual(viewerCaps)
+    // The downgraded client cannot send updates.
+    const source = new Doc()
+    source.getMap('root').set('key', 'value')
+    room.receive('s1', updateMessage(encodeStateAsUpdate(source)))
+    expect(socket.lastControl()?.type).toBe('error')
+  })
+
+  it('persists and acknowledges the same effective capabilities', async () => {
+    const verifier = makeVerifier({ 'user-1': viewerCaps })
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+    let persistedCaps: DocumentCapabilities | undefined
+    await room.admit(
+      socket,
+      await ticketFor('user-1', editorCaps),
+      (client) => {
+        persistedCaps = client.capabilities
+      },
+    )
+    const admitted = socket.lastControl()
+    expect(admitted?.type).toBe('admitted')
+    if (admitted?.type === 'admitted')
+      expect(persistedCaps).toEqual(admitted.capabilities)
   })
 })
 

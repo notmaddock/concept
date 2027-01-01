@@ -218,4 +218,3 @@ release-please uses the repository `GITHUB_TOKEN` by default, which does not tri
 - `wrangler.jsonc` — Worker bindings and deployment configuration
 - `wrangler.preview-migrations.jsonc` — preview D1 configuration
 - `design/` — feature design notes
-- `docs/reviews/` — subsystem code reviews

@@ -145,12 +145,14 @@ const defaultCreateSocket = (url: string): WebSocketLike => {
   return new WebSocket(url) as unknown as WebSocketLike
 }
 
-const socketUrl = (handle: RealtimeHandle, ticket: string) => {
+const socketUrl = (handle: RealtimeHandle) => {
   const secure =
     typeof location !== 'undefined' && location.protocol === 'https:'
   const host = typeof location !== 'undefined' ? location.host : 'localhost'
   const protocol = secure ? 'wss://' : 'ws://'
-  const query = `fileId=${encodeURIComponent(handle.fileId)}&ticket=${encodeURIComponent(ticket)}`
+  // The ticket travels in the opening `hello` message, never in the URL:
+  // query strings can leak into request logs and tracing metadata.
+  const query = `fileId=${encodeURIComponent(handle.fileId)}`
   return `${protocol}${host}${realtimePolicy.socketEndpoint}?${query}`
 }
 
@@ -378,7 +380,11 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
     try {
       const ticket = await this.ensureTicket()
       if (attempt !== this.connectionAttempt) return
-      this.openSocket(socketUrl(this.handle, ticket.ticket))
+      // The attempt is still current: only now may its ticket replace the
+      // cached one. An older fetch that settles late must not overwrite a
+      // newer attempt's credential.
+      this.ticket = ticket
+      this.openSocket(socketUrl(this.handle), ticket)
     } catch (error) {
       if (attempt !== this.connectionAttempt) return
       // A refused ticket will be refused again; stop instead of polling the
@@ -408,25 +414,29 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
       this.ticket.expiresAt - this.now() >= ticketReuseMarginMs
     )
       return this.ticket
-    this.ticket = await this.fetchTicket(this.handle)
-    return this.ticket
+    // Fetch into a local variable; the caller validates the attempt is still
+    // current before this result may replace the cached ticket. Writing the
+    // shared cache here would let a superseded attempt's late fetch overwrite
+    // a newer attempt's credential.
+    return this.fetchTicket(this.handle)
   }
 
-  private openSocket(url: string) {
+  private openSocket(url: string, ticket: RealtimeTicket) {
     if (this.closed) return
     this.selfInitiatedClose = false
     const socket = this.createSocket(url)
     socket.binaryType = 'arraybuffer'
     this.socket = socket
     socket.onopen = () => {
-      if (this.ticket)
-        socket.send(
-          encodeControlMessage({
-            type: 'hello',
-            protocol: realtimeProtocolVersion,
-            ticket: this.ticket.ticket,
-          }),
-        )
+      // A superseded socket's delayed onopen must not send a stale credential.
+      if (this.socket !== socket) return
+      socket.send(
+        encodeControlMessage({
+          type: 'hello',
+          protocol: realtimeProtocolVersion,
+          ticket: ticket.ticket,
+        }),
+      )
     }
     socket.onmessage = (event) => {
       // A superseded socket may still deliver a queued frame; applying it to
@@ -463,8 +473,21 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
         return
       }
       if (event.code !== undefined && permanentCloseCodes.has(event.code)) {
+        // 4403 means Drive confirmed the user has no access. Clear any stale
+        // capabilities from a previous session and mark the state as revoked
+        // so the UI stops showing edit permission and the revocation toast
+        // fires. This is a fallback for when the server's 'revoked' control
+        // message did not arrive before the close frame.
         this.ticket = undefined
-        this.stopRetrying()
+        this.clearReconnect()
+        this.backoff = realtimePolicy.reconnectBaseMs
+        this.pendingUpdates = []
+        this.setState({
+          status: 'revoked',
+          capabilities: { view: false, edit: false, comment: false },
+          peers: 0,
+          collaborators: [],
+        })
         return
       }
       this.handleConnectionFailure()

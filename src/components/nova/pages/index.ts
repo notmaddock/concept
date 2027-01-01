@@ -3,7 +3,8 @@ export {
   $isPageBreakNode,
   PageBreakNode,
 } from './PageBreakNode'
-export { INSERT_PAGE_BREAK, PageBreakExtension } from './PageBreakExtension'
+export { INSERT_PAGE_BREAK } from './commands'
+export { PageBreakExtension } from './PageBreakExtension'
 export {
   $createPageContentNode,
   $isPageContentNode,

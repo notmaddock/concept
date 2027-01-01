@@ -18,11 +18,9 @@ import {
 import type { LexicalEditor, NodeKey } from 'lexical'
 import { afterEach, describe, expect, it } from 'vitest'
 import { sanitizedHtml } from '../clipboard/html'
+import { INSERT_PAGE_BREAK } from '../pages/commands'
 import { $isPageBreakNode } from '../pages/PageBreakNode'
-import {
-  INSERT_PAGE_BREAK,
-  PageBreakExtension,
-} from '../pages/PageBreakExtension'
+import { PageBreakExtension } from '../pages/PageBreakExtension'
 import { $isColumnLayoutNode, $isColumnNode } from './ColumnLayoutNode'
 import { createColumnLayoutMarkdown } from './column-exports'
 import { ColumnLayoutExtension } from './column-layout'

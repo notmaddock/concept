@@ -51,6 +51,9 @@ revisions.
 | `idleAfterMs`                | 300_000                | Quiet period after the last join/save before revalidation backs off   |
 | `verdictCacheTtlMs`          | 30_000                 | Cache TTL for per-`(userId, fileId)` capability verdicts              |
 | `ticketTtlMs`                | 300_000                | Lifetime of a join ticket                                             |
+| `authTimeoutMs`              | 10_000                 | Deadline for the first-message `hello` on a pending socket            |
+| `maxPendingConnections`      | 64                     | Maximum simultaneously pending (pre-hello) sockets per room           |
+| `maxFirstMessageBytes`       | 16_384                 | Maximum size of the first message on a pending socket                 |
 | `updateIntervalMs`           | 150                    | How often pending Yjs updates are batched and sent over the WebSocket |
 | `awarenessIntervalMs`        | 500                    | How often awareness (presence/cursor) state is sent                   |
 | `bufferedUpdates`            | 128                    | Relayed updates the DO buffers for late joiners (cache only)          |
@@ -63,9 +66,14 @@ All values live in `src/lib/documents/realtime/policy.ts`.
 
 ## Minimizing roundtrips
 
-- One Drive call per admission: the ticket endpoint is the only place that calls
-  Drive at join time; the DO verifies tickets locally and never calls Drive per
-  connection. Clients reuse a ticket across reconnects until it expires.
+- One Drive call per admission at most: the ticket endpoint calls Drive once at
+  issuance, and the DO verifies the ticket signature locally, revalidating the
+  user's capabilities with a single `files.get` when the hello arrives — usually
+  served from the verdict cache, so a reconnect within `verdictCacheTtlMs` costs
+  no Drive call. The verdict cache is cleared when the last client leaves the
+  room, so a reconnect after an empty-room period triggers a fresh Drive call.
+  The DO never calls Drive per message. Clients reuse a ticket across reconnects
+  until it expires.
 - Revalidation is batched and staggered: one pass per `revalidationIntervalMs`
   over all connected clients, one `files.get` per user, verdicts cached per
   `(userId, fileId)` for `verdictCacheTtlMs`. Access tokens come from the
@@ -161,10 +169,14 @@ interface DocumentCapabilities {
 3. The Worker issues a short-lived (`ticketTtlMs`) HMAC-signed ticket bound to
    `(userId, fileId, capabilities, exp)` and returns it.
 4. The client opens the WebSocket to `GET /api/realtime/socket`, which hands the
-   request to the Durable Object for that `fileId`. The ticket travels both as a
-   query parameter and in a `hello` control message; the DO verifies the
-   signature and expiry, admits the socket, and records the capabilities. The DO
-   does not call Drive per connection.
+   request to the Durable Object for that `fileId`. The ticket travels in the
+   opening `hello` control message — never in the URL, where query strings can
+   leak into request logs and tracing metadata. The DO verifies the signature
+   and expiry, revalidates the user's Drive capabilities, admits the socket,
+   and records the effective capabilities. Legacy query-param tickets are still
+   honored during the transition. The DO does not call Drive per connection
+   beyond the admission-time revalidation, which is usually served from the
+   verdict cache.
 
 Drive's ACL stays the single authoritative source of truth; no Concept-owned
 members table is introduced.
@@ -304,17 +316,31 @@ update, awareness). Text frames carry JSON control messages:
 | server → client | `revoked`      | Capabilities changed; the socket may stay open         |
 | server → client | `error`        | Admission or permission failure                        |
 
-Close codes: `4401` means an invalid or expired ticket, `4403` means access was
-revoked. The client retries once on `4401` with a fresh ticket and never
-reconnects on `4403`.
+Close codes: `4401` means the socket was never admitted — an invalid or expired
+ticket, a hello that missed the `authTimeoutMs` deadline, a first frame that was
+not a hello or exceeded `maxFirstMessageBytes`, or an authentication interrupted
+by a hibernation wake-up. `4403` means access was revoked. The client retries
+once on `4401` with a fresh ticket and never reconnects on `4403`.
 
 ### Differences from the plan
 
-- **The room is rebuilt on every event.** `DocumentRealtimeDO.roomFromSockets`
-  constructs a fresh `DocumentRoom` from the socket attachments for each frame
-  and each alarm. The Yjs buffer, awareness buffer, and verdict cache therefore
-  never survive a wake-up — stricter than the design's "nothing that must
-  outlive a wake-up" rule.
+- **Authentication is first-message.** The socket upgrade carries only the
+  `fileId`; the client proves itself with the `hello` control message. The
+  ticket never appears in the URL. Legacy query-param tickets are still
+  accepted during the transition. Pending sockets are bounded
+  (`maxPendingConnections`) and the first message is size-capped
+  (`maxFirstMessageBytes`).
+- **Admission revalidates before registering.** The joining client stays
+  outside the active room until the admission-time Drive check settles; the
+  effective capabilities are persisted and acknowledged together. A transient
+  Drive failure falls back to the ticket's capabilities.
+- **The room is resident while the object is awake.** `DocumentRealtimeDO`
+  builds the `DocumentRoom` lazily on first use (`getRoom`) and keeps it in
+  memory while sockets are attached, so the Yjs buffer, awareness buffer, and
+  verdict cache survive across events. Hibernation — or the last socket
+  leaving — discards the room; the next event rebuilds it from the socket
+  attachments, and a socket caught mid-authentication is closed rather than
+  resumed.
 - **Frames that arrive before the attachment are buffered.** A client can send
   its opening sync step between `acceptWebSocket` and the attachment write; the
   DO holds those frames and replays them once the attachment lands.
@@ -341,5 +367,8 @@ alarm only while sockets are attached, cadence backoff, relay after wake-up,
 capability persistence). The `src/lib/documents/realtime/*.test.ts` files cover
 tickets, capabilities, the Drive verifier, the room, the WebSocket provider, and
 the awareness bridge. `DocumentAccessStatus.test.tsx` covers the permissions
-indicator. The HTTP adapter in `ticket.server.ts` and the `/api/realtime/socket`
-route are not covered directly.
+indicator. The `/api/realtime/socket` route guards (deployment availability,
+WebSocket upgrade, same-origin enforcement, fileId presence, and Durable
+Object forwarding, including that rejected origins never reach the Durable
+Object) are covered in `src/worker/realtime-do.test.ts`. The HTTP adapter in
+`ticket.server.ts` is not covered directly.

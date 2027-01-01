@@ -27,13 +27,13 @@ export async function handleGet({ request }: { request: Request }) {
       return new Response('Expected a WebSocket upgrade request.', {
         status: 400,
       })
-    const origin = request.headers.get('Origin')
-    if (origin && origin !== url.origin)
+    if (request.headers.get('Origin') !== url.origin)
       return new Response('Invalid request origin.', { status: 403 })
     const fileId = url.searchParams.get('fileId')
     if (!fileId) return new Response('Missing fileId.', { status: 400 })
-    if (!url.searchParams.get('ticket'))
-      return new Response('Missing ticket.', { status: 400 })
+    // The ticket is no longer required here: current clients authenticate
+    // with the first WebSocket message. Legacy query tickets are still
+    // forwarded so old clients keep working during the transition.
     const id = env.REALTIME.idFromName(fileId)
     try {
       return await env.REALTIME.get(id).fetch(request)

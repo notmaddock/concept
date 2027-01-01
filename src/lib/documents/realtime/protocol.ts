@@ -4,6 +4,13 @@ import type { DocumentCapabilities } from './capabilities'
 export const realtimeProtocolVersion = 1
 
 /**
+ * Maximum accepted length of a JSON control frame, in characters. A hello
+ * carries a ticket of at most 4096 characters; this bound leaves ample room
+ * for JSON overhead while rejecting arbitrarily large frames.
+ */
+const maxControlMessageLength = 8_192
+
+/**
  * Wire protocol over the WebSocket: binary frames carry raw y-protocols
  * messages (sync step 1/2, update, awareness — first byte 0-3), text frames
  * carry JSON control messages defined here.
@@ -35,6 +42,7 @@ function parseJson(data: string): unknown {
 export function parseClientControlMessage(
   data: string,
 ): ClientControlMessage | undefined {
+  if (data.length > maxControlMessageLength) return undefined
   const value = parseJson(data)
   if (!value || typeof value !== 'object' || Array.isArray(value))
     return undefined

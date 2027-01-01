@@ -128,6 +128,38 @@ const tracked = (provider: WebSocketRealtimeProvider) => {
 }
 
 describe('WebSocketRealtimeProvider', () => {
+  it('keeps the ticket out of the URL and sends it only in the opening hello', async () => {
+    const { provider, sockets, urls } = setup()
+    tracked(provider)
+    provider.connect()
+    await flush()
+    expect(urls[0]).toContain(`fileId=${handle.fileId}`)
+    expect(urls[0]).not.toContain('ticket')
+    const socket = sockets[0]
+    socket.open()
+    expect(socket.sent).toEqual([
+      JSON.stringify({ type: 'hello', protocol: 1, ticket: 'ticket-1' }),
+    ])
+  })
+
+  it('sends no sync or awareness frames before admission', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    const doc = new Doc()
+    provider.attach(doc)
+    provider.connect()
+    await flush()
+    const socket = sockets[0]
+    socket.open()
+    doc.getMap('metadata').set('early', 1)
+    await vi.advanceTimersByTimeAsync(realtimePolicy.updateIntervalMs * 4)
+    // Only the hello has gone out; nothing else may precede admission.
+    expect(socket.sent).toEqual([
+      JSON.stringify({ type: 'hello', protocol: 1, ticket: 'ticket-1' }),
+    ])
+  })
+
   it('sends hello on open, sync step1 + awareness on admitted, and applies incoming updates', async () => {
     const { provider, sockets } = setup()
     tracked(provider)
@@ -258,7 +290,7 @@ describe('WebSocketRealtimeProvider', () => {
     expect(sockets).toHaveLength(2)
     expect(fetchTicket).toHaveBeenCalledTimes(1)
     expect(urls[1]).toContain(`fileId=${handle.fileId}`)
-    expect(urls[1]).toContain('ticket=ticket-1')
+    expect(urls[1]).not.toContain('ticket=')
     sockets[1].open()
     admit(sockets[1])
     expect(provider.getState().status).toBe('connected')
@@ -380,7 +412,7 @@ describe('WebSocketRealtimeProvider', () => {
     expect(sockets).toHaveLength(3)
   })
 
-  it('does not retry after a 4403 close', async () => {
+  it('sets status revoked with cleared capabilities after a 4403 close', async () => {
     vi.useFakeTimers()
     const { provider, sockets, fetchTicket } = setup()
     tracked(provider)
@@ -390,12 +422,74 @@ describe('WebSocketRealtimeProvider', () => {
     socket.open()
     admit(socket)
     expect(provider.getState().status).toBe('connected')
+    expect(provider.getState().capabilities).toEqual(editable)
 
+    // A 4403 close without a prior 'revoked' message (e.g. the control frame
+    // was lost) must still clear stale capabilities and mark the state revoked.
     socket.serverClose(4403)
-    expect(provider.getState().status).toBe('disconnected')
+    expect(provider.getState().status).toBe('revoked')
+    expect(provider.getState().capabilities).toEqual({
+      view: false,
+      edit: false,
+      comment: false,
+    })
     await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectMaxMs * 3)
     expect(sockets).toHaveLength(1)
     expect(fetchTicket).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears stale capabilities when a reconnect is denied with 4403', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    const doc = new Doc()
+    provider.attach(doc)
+    provider.connect()
+    await flush()
+
+    // First session: admitted with edit capabilities.
+    const first = sockets[0]
+    first.open()
+    admit(first, editable)
+    expect(provider.getState().status).toBe('connected')
+    expect(provider.getState().capabilities).toEqual(editable)
+
+    // The socket drops; the provider schedules a reconnect.
+    first.serverClose()
+    expect(provider.getState().status).toBe('disconnected')
+    // Stale capabilities from the previous session are still present.
+    expect(provider.getState().capabilities).toEqual(editable)
+
+    // Reconnect attempt: the server denies admission. It sends 'revoked'
+    // with all capabilities disabled, then closes with 4403.
+    await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectBaseMs)
+    expect(sockets).toHaveLength(2)
+    const second = sockets[1]
+    second.open()
+    second.receive(
+      JSON.stringify({
+        type: 'revoked',
+        capabilities: { view: false, edit: false, comment: false },
+      }),
+    )
+    second.serverClose(4403)
+
+    // The provider must not retain the stale edit permission from the
+    // previous session.
+    expect(provider.getState().status).toBe('revoked')
+    expect(provider.getState().capabilities).toEqual({
+      view: false,
+      edit: false,
+      comment: false,
+    })
+
+    // No further reconnects are scheduled.
+    await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectMaxMs * 3)
+    expect(sockets).toHaveLength(2)
+
+    // Local edits after revocation are not buffered.
+    doc.getMap('metadata').set('after-denied-reconnect', 1)
+    expect(pendingOf(provider)).toHaveLength(0)
   })
 
   it('ignores close and message events from a superseded socket', async () => {
@@ -552,6 +646,66 @@ describe('WebSocketRealtimeProvider', () => {
     await flush()
     expect(sockets).toHaveLength(0)
     expect(provider.getState().status).toBe('disconnected')
+  })
+
+  it('does not let a superseded attempt overwrite the current ticket', async () => {
+    vi.useFakeTimers()
+    // Two overlapping connection attempts race their ticket fetches. The
+    // older fetch settles last; its result must not replace the newer
+    // attempt's credential in the cache or on the live socket.
+    const resolvers: Array<(ticket: RealtimeTicket) => void> = []
+    const fetchTicket = vi.fn(
+      () =>
+        new Promise<RealtimeTicket>((resolve) => {
+          resolvers.push(resolve)
+        }),
+    )
+    const { provider, sockets } = setup({ fetchTicket })
+    tracked(provider)
+
+    // Attempt A starts and its fetch is in flight.
+    provider.connect()
+    await flush()
+    expect(fetchTicket).toHaveBeenCalledTimes(1)
+
+    // Attempt A is superseded; attempt B starts its own fetch.
+    provider.disconnect()
+    provider.connect()
+    await flush()
+    expect(fetchTicket).toHaveBeenCalledTimes(2)
+
+    // B's fetch settles first: B's socket opens with B's ticket.
+    resolvers[1]({
+      ticket: 'ticket-b',
+      expiresAt: Date.now() + realtimePolicy.ticketTtlMs,
+      capabilities: editable,
+    })
+    await flush()
+    expect(sockets).toHaveLength(1)
+    sockets[0].open()
+    expect(sockets[0].sent).toEqual([
+      JSON.stringify({ type: 'hello', protocol: 1, ticket: 'ticket-b' }),
+    ])
+
+    // A's stale fetch settles late. It must not overwrite the cache: the
+    // live socket already sent ticket-b, and a reconnect must not see
+    // ticket-a either.
+    resolvers[0]({
+      ticket: 'ticket-a',
+      expiresAt: Date.now() + realtimePolicy.ticketTtlMs,
+      capabilities: editable,
+    })
+    await flush()
+
+    // The cached ticket is still B's: force a reconnect and verify the hello
+    // carries ticket-b, not the stale ticket-a.
+    sockets[0].serverClose()
+    await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectBaseMs)
+    expect(sockets).toHaveLength(2)
+    sockets[1].open()
+    expect(sockets[1].sent).toEqual([
+      JSON.stringify({ type: 'hello', protocol: 1, ticket: 'ticket-b' }),
+    ])
   })
 
   it('publishes a local presence state on admitted and counts remote peers', async () => {

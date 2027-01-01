@@ -35,7 +35,7 @@ import {
 import { isMac } from '#/components/documents/navigation-menus/ActionShortcut'
 import { $insertCodeBlock } from './plugins/CodePlugin/commands'
 import { OPEN_LINK_DIALOG_COMMAND } from './plugins/LinkPlugin/commands'
-import { INSERT_PAGE_BREAK } from './pages/PageBreakExtension'
+import { INSERT_PAGE_BREAK } from './pages/commands'
 import { TOGGLE_WORD_COUNT_COMMAND } from './statistics/commands'
 import { OPEN_FIND_COMMAND } from './find/commands'
 

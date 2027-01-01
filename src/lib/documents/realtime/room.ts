@@ -90,9 +90,13 @@ export class DocumentRoom {
   /**
    * Revalidation currently in flight per user. A burst of `capabilities` or
    * `publication` frames joins the running check instead of fanning out into
-   * parallel Drive requests for the same user.
+   * parallel Drive requests for the same user. Resolves to the verdict so an
+   * admission can apply the same fresh capabilities it just verified.
    */
-  private readonly revalidatingUsers = new Map<string, Promise<void>>()
+  private readonly revalidatingUsers = new Map<
+    string,
+    Promise<Verdict | undefined>
+  >()
   private readonly onCapabilitiesChanged?: DocumentRoomDeps['onCapabilitiesChanged']
   private buffer = new Doc()
   private bufferedUpdates = 0
@@ -145,8 +149,27 @@ export class DocumentRoom {
     })
   }
 
-  /** Verifies the ticket and admits the socket. Returns false when rejected. */
-  async admit(socket: RoomSocket, ticket: string): Promise<boolean> {
+  /**
+   * Verifies the ticket and admits the socket. Returns false when rejected.
+   *
+   * The admission-time Drive revalidation runs BEFORE the client is
+   * registered: the joining socket stays outside the active room until the
+   * permission check settles, so a reconnect with an unexpired ticket cannot
+   * enter with stale capabilities while the check is pending. The effective
+   * capabilities are then persisted (via `onRegistered`) and acknowledged
+   * (via `admitted`) together.
+   *
+   * `onRegistered` runs after the client is registered but before the
+   * `admitted` acknowledgement is sent. First-message authentication needs
+   * this ordering: the Durable Object persists the socket attachment inside
+   * the callback, so frames the client sends as soon as it sees `admitted`
+   * already find their session restored.
+   */
+  async admit(
+    socket: RoomSocket,
+    ticket: string,
+    onRegistered?: (client: RoomClientSnapshot) => void,
+  ): Promise<boolean> {
     const payload = await verifyRealtimeTicket(ticket, this.secret, this.now())
     if (
       !payload ||
@@ -166,22 +189,62 @@ export class DocumentRoom {
       socket.close(4401, 'invalid ticket')
       return false
     }
+
+    // Revalidate before registering. This joins any check already in flight
+    // for the same user and applies the verdict to that user's existing
+    // clients, so a mid-session downgrade reaches them without waiting for
+    // the next scheduled pass.
+    const verdict = await this.revalidateUser(payload.userId)
+
+    let effective: DocumentCapabilities
+    if (verdict === undefined) {
+      // Transient Drive failure with no prior verdict: fall back to the
+      // ticket's capabilities rather than revoking over a Drive blip.
+      effective = payload.capabilities
+    } else if (!verdict.capabilities || !verdict.capabilities.view) {
+      // Drive confirms the user has no access: refuse admission outright
+      // instead of admitting and immediately revoking. Send 'revoked' with
+      // all capabilities disabled so a reconnecting client clears any stale
+      // permissions from its previous session before the socket closes.
+      const revoked: DocumentCapabilities = {
+        view: false,
+        edit: false,
+        comment: false,
+      }
+      try {
+        socket.send(
+          encodeControlMessage({
+            type: 'revoked',
+            capabilities: revoked,
+          }),
+        )
+      } catch {
+        // The upgrade may already be torn down; close is still safe to call.
+      }
+      socket.close(4403, 'access revoked')
+      return false
+    } else {
+      effective = verdict.capabilities
+    }
+
     const client: RoomClient = {
       socket,
       userId: payload.userId,
-      capabilities: payload.capabilities,
+      capabilities: effective,
     }
     this.clients.set(socket.id, client)
+    onRegistered?.({
+      adapterId: socket.id,
+      userId: client.userId,
+      capabilities: client.capabilities,
+    })
     this.safeSend(
       client,
       encodeControlMessage({
         type: 'admitted',
-        capabilities: payload.capabilities,
+        capabilities: effective,
       }),
     )
-    // Socket (re)connect triggers a server-side revalidation of this user.
-    // Usually served from the verdict cache, so no extra Drive call.
-    await this.revalidateUser(payload.userId)
     return true
   }
 
@@ -304,9 +367,15 @@ export class DocumentRoom {
 
   /**
    * Re-checks one user, joining a check that is already in flight so a burst
-   * of hints costs a single Drive request rather than one per frame.
+   * of hints costs a single Drive request rather than one per frame. Resolves
+   * to the verdict so callers (e.g. admission) can act on the fresh
+   * capabilities; undefined means the check was inconclusive and no prior
+   * verdict exists.
    */
-  private revalidateUser(userId: string, isBackground = false): Promise<void> {
+  private revalidateUser(
+    userId: string,
+    isBackground = false,
+  ): Promise<Verdict | undefined> {
     const inFlight = this.revalidatingUsers.get(userId)
     if (inFlight) return inFlight
     const run = this.runRevalidation(userId, isBackground)
@@ -318,10 +387,17 @@ export class DocumentRoom {
     return run
   }
 
-  private async runRevalidation(
+  /**
+   * Returns the cached verdict when fresh, otherwise re-checks Drive. A
+   * transient Drive failure preserves the last known verdict; with no prior
+   * verdict it resolves to undefined for a foreground check (callers fall
+   * back to ticket-time capabilities) and caches a no-access verdict for a
+   * background pass (the room cannot stay open on no evidence).
+   */
+  private async fetchVerdict(
     userId: string,
     isBackground: boolean,
-  ): Promise<void> {
+  ): Promise<Verdict | undefined> {
     let verdict = this.verdicts.get(userId)
     if (!verdict || this.now() - verdict.at >= this.policy.verdictCacheTtlMs) {
       try {
@@ -336,11 +412,20 @@ export class DocumentRoom {
             verdict = { at: this.now(), capabilities: undefined }
             this.verdicts.set(userId, verdict)
           } else {
-            return
+            return undefined
           }
         }
       }
     }
+    return verdict
+  }
+
+  private async runRevalidation(
+    userId: string,
+    isBackground: boolean,
+  ): Promise<Verdict | undefined> {
+    const verdict = await this.fetchVerdict(userId, isBackground)
+    if (!verdict) return undefined
     for (const client of [...this.clients.values()]) {
       if (client.userId !== userId) continue
       const fresh = verdict.capabilities
@@ -382,6 +467,7 @@ export class DocumentRoom {
         )
       }
     }
+    return verdict
   }
 
   private receiveControl(
