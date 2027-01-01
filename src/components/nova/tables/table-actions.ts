@@ -163,9 +163,12 @@ export function $applyTableAction(
     case 'row-after': {
       const insertAfter = action === 'row-after'
       const cells = $selectedCells()
-      const count = cells
-        ? $span(cells.anchorRect, cells.focusRect).rowCount
-        : 1
+      // A caret or text range inside one (possibly merged) cell selects a
+      // single row, matching the menu label from $getTableActionTarget.
+      const count =
+        cells && !cells.anchorCell.is(cells.focusCell)
+          ? $span(cells.anchorRect, cells.focusRect).rowCount
+          : 1
       if (!cells || count <= 1) {
         $insertTableRowAtSelection(insertAfter)
           ?.getFirstDescendant()
@@ -194,9 +197,10 @@ export function $applyTableAction(
     case 'column-after': {
       const insertAfter = action === 'column-after'
       const cells = $selectedCells()
-      const count = cells
-        ? $span(cells.anchorRect, cells.focusRect).columnCount
-        : 1
+      const count =
+        cells && !cells.anchorCell.is(cells.focusCell)
+          ? $span(cells.anchorRect, cells.focusRect).columnCount
+          : 1
       if (!cells || count <= 1) {
         $insertTableColumnAtSelection(insertAfter)?.selectStart()
         break

@@ -272,4 +272,97 @@ describe('table editing', () => {
       expect($cell(0, 4).getTextContent()).toBe('c2')
     })
   })
+
+  it('inserts a single row for a caret inside a merged cell', () => {
+    update(() => $insertTable($captureTableInsertion(), 3, 2, false))
+    update(() => {
+      $setSelection(
+        $createTableSelectionFrom($table(), $cell(0, 0), $cell(1, 0)),
+      )
+    })
+    run('merge')
+    update(() => {
+      $cell(0, 0).selectStart()
+    })
+    editor.read(() => {
+      expect($cell(0, 0).getRowSpan()).toBe(2)
+      // The menu label stays singular for a single-cell selection.
+      expect($getTableActionTarget()?.rowCount).toBe(1)
+    })
+    run('row-after')
+    editor.read(() => {
+      expect($table().getChildrenSize()).toBe(4)
+      expect($cell(0, 0).getRowSpan()).toBe(2)
+    })
+  })
+
+  it('inserts a single column for a caret inside a merged cell', () => {
+    update(() => $insertTable($captureTableInsertion(), 2, 3, false))
+    update(() => {
+      $setSelection(
+        $createTableSelectionFrom($table(), $cell(0, 0), $cell(0, 1)),
+      )
+    })
+    run('merge')
+    update(() => {
+      $cell(0, 0).selectStart()
+    })
+    editor.read(() => {
+      expect($getTableActionTarget()?.columnCount).toBe(1)
+    })
+    run('column-after')
+    editor.read(() => {
+      const row = $table().getChildAtIndex(1)
+      expect($isTableRowNode(row) ? row.getChildrenSize() : 0).toBe(4)
+    })
+  })
+
+  it('inserts at the selection boundary for a backward drag selection', () => {
+    update(() => $insertTable($captureTableInsertion(), 4, 2, false))
+    update(() => {
+      for (let row = 0; row < 4; row++) {
+        $cell(row, 0)
+          .clear()
+          .append($createParagraphNode().append($createTextNode(`r${row}`)))
+      }
+      // Anchor below focus: a drag from row 2 up to row 0.
+      $setSelection(
+        $createTableSelectionFrom($table(), $cell(2, 0), $cell(0, 0)),
+      )
+    })
+    editor.read(() => {
+      expect($getTableActionTarget()?.rowCount).toBe(3)
+    })
+    run('row-before')
+    editor.read(() => {
+      expect($table().getChildrenSize()).toBe(7)
+      expect($cell(0, 0).getTextContent()).toBe('')
+      expect($cell(1, 0).getTextContent()).toBe('')
+      expect($cell(2, 0).getTextContent()).toBe('')
+      expect($cell(3, 0).getTextContent()).toBe('r0')
+      expect($cell(6, 0).getTextContent()).toBe('r3')
+    })
+  })
+
+  it('preserves header states when inserting rows next to a header row', () => {
+    update(() => $insertTable($captureTableInsertion(), 3, 2, false))
+    update(() => {
+      $cell(0, 0).selectStart()
+    })
+    run('header-row')
+    update(() => {
+      $setSelection(
+        $createTableSelectionFrom($table(), $cell(0, 0), $cell(1, 0)),
+      )
+    })
+    run('row-after')
+    editor.read(() => {
+      expect($table().getChildrenSize()).toBe(5)
+      expect($cell(0, 0).hasHeaderState(TableCellHeaderStates.ROW)).toBe(true)
+      expect($cell(0, 1).hasHeaderState(TableCellHeaderStates.ROW)).toBe(true)
+      expect($cell(2, 0).hasHeaderState(TableCellHeaderStates.ROW)).toBe(false)
+      expect($cell(3, 0).hasHeaderState(TableCellHeaderStates.ROW)).toBe(false)
+      expect($cell(4, 0).hasHeaderState(TableCellHeaderStates.ROW)).toBe(false)
+    })
+  })
 })
