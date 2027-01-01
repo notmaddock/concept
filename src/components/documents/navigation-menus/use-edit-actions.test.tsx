@@ -466,9 +466,10 @@ it('keeps menu labels and executable bindings in the same registry', () => {
     keys: ['Ctrl', 'Alt', '6'],
     macKeys: ['⌘', 'Option', '6'],
   })
-  expect(getEditorActionShortcut('format-clear-text')).toEqual(
-    getEditorActionShortcut('clear-formatting'),
-  )
+  expect(getEditorActionShortcut('clear-formatting')).toEqual({
+    keys: ['Ctrl', '\\'],
+    macKeys: ['⌘', '\\'],
+  })
   for (const shortcut of editorShortcuts) {
     expect(getEditorActionShortcut(shortcut.id)?.keys.length).toBeGreaterThan(0)
   }

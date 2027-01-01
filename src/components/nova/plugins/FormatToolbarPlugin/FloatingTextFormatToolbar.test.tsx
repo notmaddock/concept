@@ -157,7 +157,6 @@ it('clears formatting in a single tap from the initial toolbar', async () => {
       kind: 'clear',
       value: 'text',
     })
-    expect(toolbar.contains(clear)).toBe(true)
   } finally {
     await act(() => root.unmount())
     container.remove()

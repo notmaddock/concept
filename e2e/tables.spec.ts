@@ -141,6 +141,8 @@ test('inserts as many rows and columns as the selection spans', async ({
   await page.keyboard.type('/table')
   await page.getByRole('option', { name: 'Table', exact: true }).click()
   const insert = page.getByRole('dialog', { name: 'Insert table' })
+  // The header row checkbox starts checked; turn it off so every cell has the
+  // "cell" role for the drag selections below.
   await insert.getByRole('checkbox', { name: 'Header row' }).click()
   await insert
     .getByRole('grid', { name: 'Table dimensions' })
