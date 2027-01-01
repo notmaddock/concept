@@ -296,6 +296,29 @@ describe('table editing', () => {
     })
   })
 
+  it('inserts a single row for a text range inside one merged cell', () => {
+    update(() => $insertTable($captureTableInsertion(), 3, 2, false))
+    update(() => {
+      $setSelection(
+        $createTableSelectionFrom($table(), $cell(0, 0), $cell(1, 0)),
+      )
+    })
+    run('merge')
+    update(() => {
+      const text = $createTextNode('merged text')
+      $cell(0, 0).clear().append($createParagraphNode().append(text))
+      text.select(0, 6)
+    })
+    editor.read(() => {
+      expect($getTableActionTarget()?.rowCount).toBe(1)
+    })
+    run('row-after')
+    editor.read(() => {
+      expect($table().getChildrenSize()).toBe(4)
+      expect($cell(0, 0).getTextContent()).toBe('merged text')
+    })
+  })
+
   it('inserts a single column for a caret inside a merged cell', () => {
     update(() => $insertTable($captureTableInsertion(), 2, 3, false))
     update(() => {
