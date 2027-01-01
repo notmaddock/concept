@@ -412,7 +412,7 @@ describe('WebSocketRealtimeProvider', () => {
     expect(sockets).toHaveLength(3)
   })
 
-  it('does not retry after a 4403 close', async () => {
+  it('sets status revoked with cleared capabilities after a 4403 close', async () => {
     vi.useFakeTimers()
     const { provider, sockets, fetchTicket } = setup()
     tracked(provider)
@@ -422,12 +422,74 @@ describe('WebSocketRealtimeProvider', () => {
     socket.open()
     admit(socket)
     expect(provider.getState().status).toBe('connected')
+    expect(provider.getState().capabilities).toEqual(editable)
 
+    // A 4403 close without a prior 'revoked' message (e.g. the control frame
+    // was lost) must still clear stale capabilities and mark the state revoked.
     socket.serverClose(4403)
-    expect(provider.getState().status).toBe('disconnected')
+    expect(provider.getState().status).toBe('revoked')
+    expect(provider.getState().capabilities).toEqual({
+      view: false,
+      edit: false,
+      comment: false,
+    })
     await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectMaxMs * 3)
     expect(sockets).toHaveLength(1)
     expect(fetchTicket).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears stale capabilities when a reconnect is denied with 4403', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    const doc = new Doc()
+    provider.attach(doc)
+    provider.connect()
+    await flush()
+
+    // First session: admitted with edit capabilities.
+    const first = sockets[0]
+    first.open()
+    admit(first, editable)
+    expect(provider.getState().status).toBe('connected')
+    expect(provider.getState().capabilities).toEqual(editable)
+
+    // The socket drops; the provider schedules a reconnect.
+    first.serverClose()
+    expect(provider.getState().status).toBe('disconnected')
+    // Stale capabilities from the previous session are still present.
+    expect(provider.getState().capabilities).toEqual(editable)
+
+    // Reconnect attempt: the server denies admission. It sends 'revoked'
+    // with all capabilities disabled, then closes with 4403.
+    await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectBaseMs)
+    expect(sockets).toHaveLength(2)
+    const second = sockets[1]
+    second.open()
+    second.receive(
+      JSON.stringify({
+        type: 'revoked',
+        capabilities: { view: false, edit: false, comment: false },
+      }),
+    )
+    second.serverClose(4403)
+
+    // The provider must not retain the stale edit permission from the
+    // previous session.
+    expect(provider.getState().status).toBe('revoked')
+    expect(provider.getState().capabilities).toEqual({
+      view: false,
+      edit: false,
+      comment: false,
+    })
+
+    // No further reconnects are scheduled.
+    await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectMaxMs * 3)
+    expect(sockets).toHaveLength(2)
+
+    // Local edits after revocation are not buffered.
+    doc.getMap('metadata').set('after-denied-reconnect', 1)
+    expect(pendingOf(provider)).toHaveLength(0)
   })
 
   it('ignores close and message events from a superseded socket', async () => {

@@ -70,8 +70,10 @@ All values live in `src/lib/documents/realtime/policy.ts`.
   issuance, and the DO verifies the ticket signature locally, revalidating the
   user's capabilities with a single `files.get` when the hello arrives — usually
   served from the verdict cache, so a reconnect within `verdictCacheTtlMs` costs
-  no Drive call. The DO never calls Drive per message. Clients reuse a ticket
-  across reconnects until it expires.
+  no Drive call. The verdict cache is cleared when the last client leaves the
+  room, so a reconnect after an empty-room period triggers a fresh Drive call.
+  The DO never calls Drive per message. Clients reuse a ticket across reconnects
+  until it expires.
 - Revalidation is batched and staggered: one pass per `revalidationIntervalMs`
   over all connected clients, one `files.get` per user, verdicts cached per
   `(userId, fileId)` for `verdictCacheTtlMs`. Access tokens come from the

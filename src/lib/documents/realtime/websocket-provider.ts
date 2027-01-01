@@ -473,8 +473,21 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
         return
       }
       if (event.code !== undefined && permanentCloseCodes.has(event.code)) {
+        // 4403 means Drive confirmed the user has no access. Clear any stale
+        // capabilities from a previous session and mark the state as revoked
+        // so the UI stops showing edit permission and the revocation toast
+        // fires. This is a fallback for when the server's 'revoked' control
+        // message did not arrive before the close frame.
         this.ticket = undefined
-        this.stopRetrying()
+        this.clearReconnect()
+        this.backoff = realtimePolicy.reconnectBaseMs
+        this.pendingUpdates = []
+        this.setState({
+          status: 'revoked',
+          capabilities: { view: false, edit: false, comment: false },
+          peers: 0,
+          collaborators: [],
+        })
         return
       }
       this.handleConnectionFailure()

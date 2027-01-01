@@ -294,6 +294,13 @@ describe('DocumentRoom admission', () => {
       (data): data is string => typeof data === 'string',
     )
     expect(controls.some((data) => data.includes('"admitted"'))).toBe(false)
+    // A 'revoked' message with all capabilities disabled is sent before the
+    // close so a reconnecting client clears stale permissions from its
+    // previous session.
+    expect(socket.lastControl()).toEqual({
+      type: 'revoked',
+      capabilities: { view: false, edit: false, comment: false },
+    })
   })
 
   it('admits with Drive-revalidated capabilities rather than ticket capabilities', async () => {

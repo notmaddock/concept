@@ -203,12 +203,19 @@ export class DocumentRoom {
       effective = payload.capabilities
     } else if (!verdict.capabilities || !verdict.capabilities.view) {
       // Drive confirms the user has no access: refuse admission outright
-      // instead of admitting and immediately revoking.
+      // instead of admitting and immediately revoking. Send 'revoked' with
+      // all capabilities disabled so a reconnecting client clears any stale
+      // permissions from its previous session before the socket closes.
+      const revoked: DocumentCapabilities = {
+        view: false,
+        edit: false,
+        comment: false,
+      }
       try {
         socket.send(
           encodeControlMessage({
-            type: 'error',
-            message: 'Access to this document has been revoked.',
+            type: 'revoked',
+            capabilities: revoked,
           }),
         )
       } catch {
