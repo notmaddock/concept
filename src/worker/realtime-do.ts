@@ -334,7 +334,24 @@ export class DocumentRealtimeDO extends DurableObject {
     // Transition synchronously so frames arriving during verification cannot
     // slip through as a second authentication attempt.
     ws.serializeAttachment({ ...current, state: 'authenticating' })
-    await this.authenticate(ws, room, current.adapterId, hello.ticket)
+    try {
+      await this.authenticate(ws, room, current.adapterId, hello.ticket)
+    } catch {
+      // An unexpected failure inside authenticate (e.g. room.admit throwing)
+      // must not leave the socket stuck in 'authenticating'. Close it cleanly
+      // and rearm the alarm so the deadline sweep can proceed.
+      try {
+        ws.close(4401, 'authentication failed')
+      } catch {
+        // The socket is already torn down.
+      }
+      try {
+        ws.serializeAttachment(null)
+      } catch {
+        // The socket is already torn down.
+      }
+      await this.armAlarm()
+    }
   }
 
   /**

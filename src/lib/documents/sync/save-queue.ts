@@ -1,3 +1,5 @@
+import type { SaveStatus } from './save-status'
+
 export const saveTiming = { idleMs: 3000, maxWaitMs: 60_000 }
 
 export interface SaveQueueOptions {
@@ -5,7 +7,7 @@ export interface SaveQueueOptions {
   isReadOnly: () => boolean
   hasDrive: () => boolean
   isDirty: () => boolean
-  getPhase: () => string
+  getPhase: () => SaveStatus['phase']
   execute: (checkRemote: boolean) => Promise<void>
   onFailure: (error: unknown) => void
   onSettled: () => void
