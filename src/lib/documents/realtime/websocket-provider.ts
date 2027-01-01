@@ -378,9 +378,13 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
       collaborators: [],
     })
     try {
-      await this.ensureTicket()
+      const ticket = await this.ensureTicket()
       if (attempt !== this.connectionAttempt) return
-      this.openSocket(socketUrl(this.handle))
+      // The attempt is still current: only now may its ticket replace the
+      // cached one. An older fetch that settles late must not overwrite a
+      // newer attempt's credential.
+      this.ticket = ticket
+      this.openSocket(socketUrl(this.handle), ticket)
     } catch (error) {
       if (attempt !== this.connectionAttempt) return
       // A refused ticket will be refused again; stop instead of polling the
@@ -410,25 +414,29 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
       this.ticket.expiresAt - this.now() >= ticketReuseMarginMs
     )
       return this.ticket
-    this.ticket = await this.fetchTicket(this.handle)
-    return this.ticket
+    // Fetch into a local variable; the caller validates the attempt is still
+    // current before this result may replace the cached ticket. Writing the
+    // shared cache here would let a superseded attempt's late fetch overwrite
+    // a newer attempt's credential.
+    return this.fetchTicket(this.handle)
   }
 
-  private openSocket(url: string) {
+  private openSocket(url: string, ticket: RealtimeTicket) {
     if (this.closed) return
     this.selfInitiatedClose = false
     const socket = this.createSocket(url)
     socket.binaryType = 'arraybuffer'
     this.socket = socket
     socket.onopen = () => {
-      if (this.ticket)
-        socket.send(
-          encodeControlMessage({
-            type: 'hello',
-            protocol: realtimeProtocolVersion,
-            ticket: this.ticket.ticket,
-          }),
-        )
+      // A superseded socket's delayed onopen must not send a stale credential.
+      if (this.socket !== socket) return
+      socket.send(
+        encodeControlMessage({
+          type: 'hello',
+          protocol: realtimeProtocolVersion,
+          ticket: ticket.ticket,
+        }),
+      )
     }
     socket.onmessage = (event) => {
       // A superseded socket may still deliver a queued frame; applying it to

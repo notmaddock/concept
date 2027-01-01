@@ -29,6 +29,10 @@ export const realtimePolicy = {
    * pending sockets cannot keep the object resident.
    */
   authTimeoutMs: 10_000,
+  /** Maximum number of simultaneously pending (pre-hello) sockets per room. */
+  maxPendingConnections: 64,
+  /** Maximum size in bytes of the first message on a pending socket. */
+  maxFirstMessageBytes: 16_384,
   /** How often pending Yjs updates are batched and sent over the WebSocket. */
   updateIntervalMs: 150,
   /** How often awareness (presence/cursor) state is sent. */

@@ -501,6 +501,68 @@ describe('DocumentRealtimeDO first-message authentication', () => {
       encodeControlMessage({ type: 'admitted', capabilities: editorCaps }),
     )
   })
+
+  it('rejects a first message that exceeds the size bound', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    const oversized = JSON.stringify({
+      type: 'hello',
+      protocol: 1,
+      ticket: 'x'.repeat(realtimePolicy.maxFirstMessageBytes),
+    })
+    await doInstance.webSocketMessage(socket as never, oversized)
+    expect(socket.closed?.code).toBe(4401)
+    expect(socket.deserializeAttachment()).toBeNull()
+  })
+
+  it('bounds the number of pending connections', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    for (let index = 0; index < realtimePolicy.maxPendingConnections; index++)
+      await doInstance.fetch(upgradeRequest())
+    expect(harness.sockets.size).toBe(realtimePolicy.maxPendingConnections)
+    // The next ticket-free upgrade is refused before accepting a socket.
+    const response = await doInstance.fetch(upgradeRequest())
+    expect(response.status).toBe(429)
+    expect(harness.sockets.size).toBe(realtimePolicy.maxPendingConnections)
+  })
+
+  it('does not erase revalidation for admitted sockets when a pending auth fails after a migration', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    // Admit a client through the legacy path so the room has a live socket
+    // and a scheduled revalidation.
+    await doInstance.fetch(upgradeRequest(await ticketFor('u1', editorCaps)))
+    const [admitted] = [...harness.sockets]
+    expect(harness.alarmAt()).not.toBeNull()
+    expect(harness.values.get('revalidationAt')).toBeDefined()
+
+    // Simulate a room restored from a previous deployment: the revalidationAt
+    // key did not exist yet, but the admitted socket and the alarm did.
+    harness.values.delete('revalidationAt')
+
+    // A pending socket connects and its auth fails. The failed join must not
+    // compute Infinity and delete the alarm that protects the admitted client.
+    await doInstance.fetch(upgradeRequest())
+    const pending = [...harness.sockets][1]
+    await doInstance.webSocketMessage(
+      pending as never,
+      helloMessage('v1.bad.bad'),
+    )
+    expect(pending.closed?.code).toBe(4401)
+
+    // The alarm survives and revalidation still runs for the admitted client.
+    expect(harness.alarmAt()).not.toBeNull()
+    expect(harness.values.get('revalidationAt')).toBeDefined()
+
+    verifyCalls.length = 0
+    vi.setSystemTime(Date.now() + realtimePolicy.revalidationIntervalMs)
+    await harness.runAlarm(doInstance)
+    expect(verifyCalls.length).toBeGreaterThan(0)
+    expect(admitted.closed).toBeUndefined()
+  })
 })
 
 describe('DocumentRealtimeDO revalidation cadence', () => {

@@ -169,6 +169,13 @@ export class DocumentRealtimeDO extends DurableObject {
     const [client, server] = Object.values(pair)
 
     if (!ticket) {
+      // Bound pending connections so an unauthenticated client cannot
+      // accumulate sockets that each hold an alarm deadline.
+      const pendingCount = this.ctx
+        .getWebSockets(socketTag)
+        .filter((ws) => isPendingAttachment(ws.deserializeAttachment())).length
+      if (pendingCount >= realtimePolicy.maxPendingConnections)
+        return new Response('Too many pending connections.', { status: 429 })
       // First-message authentication: accept now and admit only after a
       // valid hello. The pending attachment is written synchronously after
       // accept, so no frame can arrive in the gap, and the shared alarm
@@ -281,6 +288,16 @@ export class DocumentRealtimeDO extends DurableObject {
     attachment: PendingAttachment,
     message: string | ArrayBuffer,
   ): Promise<void> {
+    // Bound the first-message size so a malicious client cannot send an
+    // arbitrarily large frame before authentication.
+    const size =
+      typeof message === 'string' ? message.length : message.byteLength
+    if (size > realtimePolicy.maxFirstMessageBytes) {
+      ws.close(4401, 'first message too large')
+      ws.serializeAttachment(null)
+      await this.armAlarm()
+      return
+    }
     const room = this.getRoom()
     // The rebuild inside getRoom may have expired this socket; re-read it.
     const current = ws.deserializeAttachment()
@@ -456,10 +473,29 @@ export class DocumentRealtimeDO extends DurableObject {
    * revalidation and the earliest pending authentication deadline. Both are
    * recomputed from persisted state, so a stream of pending connections can
    * neither postpone revalidation nor trigger extra Drive calls.
+   *
+   * A room restored from a previous deployment can hold admitted sockets and
+   * a valid alarm without the `revalidationAt` key. When that key is missing
+   * but admitted sockets remain, the schedule is initialized from the
+   * existing alarm (or a bounded replacement) so a failed pending auth cannot
+   * compute Infinity and erase revalidation for live clients.
    */
   private async armAlarm(): Promise<void> {
-    let at = (await this.ctx.storage.get<number>(revalidationAtKey)) ?? Infinity
-    for (const ws of this.ctx.getWebSockets(socketTag)) {
+    const sockets = this.ctx.getWebSockets(socketTag)
+    let revalidationAt = await this.ctx.storage.get<number>(revalidationAtKey)
+    if (revalidationAt === undefined) {
+      const hasAdmitted = sockets.some((ws) =>
+        isAdmittedAttachment(ws.deserializeAttachment()),
+      )
+      if (hasAdmitted) {
+        const existing = await this.ctx.storage.getAlarm()
+        revalidationAt =
+          existing ?? Date.now() + realtimePolicy.revalidationIntervalMs
+        await this.ctx.storage.put(revalidationAtKey, revalidationAt)
+      }
+    }
+    let at = revalidationAt ?? Infinity
+    for (const ws of sockets) {
       const attachment = ws.deserializeAttachment()
       if (isPendingAttachment(attachment) && attachment.deadline < at)
         at = attachment.deadline

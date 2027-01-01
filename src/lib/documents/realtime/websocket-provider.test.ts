@@ -586,6 +586,66 @@ describe('WebSocketRealtimeProvider', () => {
     expect(provider.getState().status).toBe('disconnected')
   })
 
+  it('does not let a superseded attempt overwrite the current ticket', async () => {
+    vi.useFakeTimers()
+    // Two overlapping connection attempts race their ticket fetches. The
+    // older fetch settles last; its result must not replace the newer
+    // attempt's credential in the cache or on the live socket.
+    const resolvers: Array<(ticket: RealtimeTicket) => void> = []
+    const fetchTicket = vi.fn(
+      () =>
+        new Promise<RealtimeTicket>((resolve) => {
+          resolvers.push(resolve)
+        }),
+    )
+    const { provider, sockets } = setup({ fetchTicket })
+    tracked(provider)
+
+    // Attempt A starts and its fetch is in flight.
+    provider.connect()
+    await flush()
+    expect(fetchTicket).toHaveBeenCalledTimes(1)
+
+    // Attempt A is superseded; attempt B starts its own fetch.
+    provider.disconnect()
+    provider.connect()
+    await flush()
+    expect(fetchTicket).toHaveBeenCalledTimes(2)
+
+    // B's fetch settles first: B's socket opens with B's ticket.
+    resolvers[1]({
+      ticket: 'ticket-b',
+      expiresAt: Date.now() + realtimePolicy.ticketTtlMs,
+      capabilities: editable,
+    })
+    await flush()
+    expect(sockets).toHaveLength(1)
+    sockets[0].open()
+    expect(sockets[0].sent).toEqual([
+      JSON.stringify({ type: 'hello', protocol: 1, ticket: 'ticket-b' }),
+    ])
+
+    // A's stale fetch settles late. It must not overwrite the cache: the
+    // live socket already sent ticket-b, and a reconnect must not see
+    // ticket-a either.
+    resolvers[0]({
+      ticket: 'ticket-a',
+      expiresAt: Date.now() + realtimePolicy.ticketTtlMs,
+      capabilities: editable,
+    })
+    await flush()
+
+    // The cached ticket is still B's: force a reconnect and verify the hello
+    // carries ticket-b, not the stale ticket-a.
+    sockets[0].serverClose()
+    await vi.advanceTimersByTimeAsync(realtimePolicy.reconnectBaseMs)
+    expect(sockets).toHaveLength(2)
+    sockets[1].open()
+    expect(sockets[1].sent).toEqual([
+      JSON.stringify({ type: 'hello', protocol: 1, ticket: 'ticket-b' }),
+    ])
+  })
+
   it('publishes a local presence state on admitted and counts remote peers', async () => {
     const { provider, sockets } = setup()
     tracked(provider)
