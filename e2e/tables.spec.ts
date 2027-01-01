@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import type { Locator } from '@playwright/test'
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
@@ -130,6 +131,52 @@ test('inserts a table from the slash menu and merges, splits, and deletes it', a
   await expect(table).toHaveCount(0)
   await page.keyboard.type('Text after deletion')
   await expect(editor).toContainText('Text after deletion')
+})
+
+test('inserts as many rows and columns as the selection spans', async ({
+  page,
+}) => {
+  const editor = page.locator('[data-document-content]')
+  await editor.click()
+  await page.keyboard.type('/table')
+  await page.getByRole('option', { name: 'Table', exact: true }).click()
+  const insert = page.getByRole('dialog', { name: 'Insert table' })
+  await insert.getByRole('checkbox', { name: 'Header row' }).click()
+  await insert
+    .getByRole('grid', { name: 'Table dimensions' })
+    .getByRole('gridcell', { name: '4 rows by 3 columns' })
+    .click()
+  await insert.getByRole('button', { name: 'Insert table' }).click()
+  const table = editor.getByRole('table')
+  await expect(table.getByRole('row')).toHaveCount(4)
+
+  const rows = table.getByRole('row')
+  const drag = async (from: Locator, to: Locator) => {
+    const start = await from.boundingBox()
+    const end = await to.boundingBox()
+    if (!start || !end) throw new Error('Expected table cells to be visible.')
+    await page.mouse.move(start.x + 12, start.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(end.x + 12, end.y + 12, { steps: 8 })
+    await page.mouse.up()
+  }
+
+  await drag(
+    rows.nth(0).getByRole('cell').first(),
+    rows.nth(1).getByRole('cell').first(),
+  )
+  await page.getByRole('button', { name: 'Table actions' }).click()
+  await page.getByRole('menuitem', { name: 'Insert 2 rows below' }).click()
+  await expect(table.getByRole('row')).toHaveCount(6)
+
+  await drag(
+    rows.nth(0).getByRole('cell').nth(0),
+    rows.nth(0).getByRole('cell').nth(1),
+  )
+  await page.getByRole('button', { name: 'Table actions' }).click()
+  await page.getByRole('menuitem', { name: 'Insert 2 columns after' }).click()
+  await expect(rows.first().getByRole('cell')).toHaveCount(5)
+  await expect(table.getByRole('row')).toHaveCount(6)
 })
 
 test('inserts a page break after a table when the caret is in a cell', async ({
