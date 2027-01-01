@@ -1,5 +1,81 @@
 # Changelog
 
+## [0.5.0](https://github.com/notmaddock/concept/compare/v0.4.1...v0.5.0) (2027-01-01)
+
+
+### Features
+
+* batch improvements - performance, security, and refactoring ([f29ee9c](https://github.com/notmaddock/concept/commit/f29ee9c82cd2e88ee4d12026099cbd98857f8722))
+* **nova:** add single-tap clear formatting to the selection popover ([06cfdc4](https://github.com/notmaddock/concept/commit/06cfdc49afee20163233798aa63c9290ebd0c0d6))
+* **nova:** selection popover clear formatting, page click focus, and multi-row table inserts ([00b98fc](https://github.com/notmaddock/concept/commit/00b98fc77d6fcd63cce9c9ec5cc2891008dffe2b))
+* **tables:** insert as many rows or columns as the selection spans ([1f8da8e](https://github.com/notmaddock/concept/commit/1f8da8e7d30cc95e6d387aa7a0a373bb8d6c2223))
+
+
+### Bug Fixes
+
+* **app:** mount AppToaster at root and gate devtools to dev builds ([1dbf33b](https://github.com/notmaddock/concept/commit/1dbf33be576da6620dbeef3b7c8c867f2b2b4fa5))
+* **assets:** guard SharedArrayBuffer check in non-isolated browsers ([5a638e9](https://github.com/notmaddock/concept/commit/5a638e975e524a0ca29f6e228a2a71f63b295962))
+* **code:** keep unsupported code languages selectable ([dcbc9b8](https://github.com/notmaddock/concept/commit/dcbc9b8ca15bb12149fedf165bd742f824ce00a9))
+* **document-theme:** keep a replaced listener set when a stale unsubscribe runs ([5ff925e](https://github.com/notmaddock/concept/commit/5ff925e436cd86b9aec4f92142c72dda046194fe))
+* **documents:** cap reference traversal depth and parse each update once ([ee419be](https://github.com/notmaddock/concept/commit/ee419becd38ec43b3f04b9760c3517093f5bad67))
+* **documents:** destroy the validated doc when a package payload is undeclared ([7b6b5c9](https://github.com/notmaddock/concept/commit/7b6b5c90d5643cf839b8a2bbf063f0fb2f588423))
+* **documents:** match link schemes case-insensitively when applying link policy ([32c322e](https://github.com/notmaddock/concept/commit/32c322e8c7e810d9e356489faff8900f46de66dd))
+* **documents:** sniff embedded image media types instead of trusting data URLs ([a0bcbaa](https://github.com/notmaddock/concept/commit/a0bcbaa535dd9dca399c6766cfa9c62ad5bb0147))
+* **drive:** reject malformed resource keys in launch state ([e0c90b2](https://github.com/notmaddock/concept/commit/e0c90b2f3bcc06c4371f11bdd10fc9684aed0dcf))
+* **drive:** validate resource keys and skip redundant Drive round-trips ([b10b5cb](https://github.com/notmaddock/concept/commit/b10b5cb84b0545fa2ea5e605f9eb16e6b95d37c4))
+* **find:** exclude active match range from inactive concept-find highlight ([e56ecb0](https://github.com/notmaddock/concept/commit/e56ecb09e5c2b5f08c0247cc10c1ec50f7a03db9))
+* **format-toolbar:** restore inner scroll container detection for selection clipping ([957c806](https://github.com/notmaddock/concept/commit/957c806c86d7335d1fc5025ad7a69dd6dee399b3))
+* **link-editor:** pass sanitized URL to linkAttributes for consistent rel/target ([2c25fe5](https://github.com/notmaddock/concept/commit/2c25fe569651aa0ad050843adf82a92b6a3446e1))
+* **notes:** keep Listen mounted while adjusting the parameter slider ([37a916b](https://github.com/notmaddock/concept/commit/37a916b1064a1c52f474caa88c4234de882ddbcb))
+* **nova:** focus the editor when clicking anywhere on the page ([9777534](https://github.com/notmaddock/concept/commit/9777534d8c35239e2ac150c8a63a64326625b6cd))
+* **nova:** keep the format toolbar link button off unlinked autolinks ([0fcc799](https://github.com/notmaddock/concept/commit/0fcc7999014b70a9b8bf3e674f2291bf016600f4))
+* **nova:** stop rendering non-allowlisted link URLs as anchors ([459fdef](https://github.com/notmaddock/concept/commit/459fdefdc73bcb660221df0038d4f032b19a090d))
+* **realtime:** address admission lifecycle review findings ([9b3b13a](https://github.com/notmaddock/concept/commit/9b3b13a6d7ab855b2f43eaaeff524f75fbeba11e))
+* **realtime:** address first-message auth review findings ([3e83348](https://github.com/notmaddock/concept/commit/3e8334880ed8d496cef2978209c0e8f54dba028a))
+* **realtime:** clear stale capabilities on denied reconnect ([2896e3d](https://github.com/notmaddock/concept/commit/2896e3dcdd7e167566db809fe018feeb72fd0aa1))
+* **realtime:** drop local updates buffered after a revocation ([bdba6d2](https://github.com/notmaddock/concept/commit/bdba6d2561424ce63fa1e972a0218551e292ed78))
+* **realtime:** harden auth error handling and save-queue phase type ([b25038d](https://github.com/notmaddock/concept/commit/b25038d93d7e7a435d6199d546cbf377dd4de10b))
+* **realtime:** ignore events from a superseded socket ([cf98705](https://github.com/notmaddock/concept/commit/cf98705b83b69c9ac6f599a49d2c52d6d2bcab4e))
+* **realtime:** keep the room through a failed publication revalidation ([6a2d71a](https://github.com/notmaddock/concept/commit/6a2d71a41b3f3e1bea922fb2f5391053a9e91b08))
+* **realtime:** move ticket auth from query param to first-message ([8788c26](https://github.com/notmaddock/concept/commit/8788c2637dad5a22081fc80fd6a034dce9b640ee))
+* **realtime:** parse publication frames once in the durable object ([23e73f6](https://github.com/notmaddock/concept/commit/23e73f67fe19f1fc814fe065d6a1369084f051b0))
+* **realtime:** require same-origin WebSocket requests ([822a11a](https://github.com/notmaddock/concept/commit/822a11a75990f273de4aad007aa60fbfe9b0505c))
+* **realtime:** treat a rate-limited drive check as inconclusive ([4e293bd](https://github.com/notmaddock/concept/commit/4e293bd5c02b13d11743fc4ad9784d4fd4e0032f))
+* **storage:** await in-flight local session cleanup on concurrent destroy ([1dce757](https://github.com/notmaddock/concept/commit/1dce7573b3119a1a955c8116831a400cc3d48794))
+* **tables:** insert a single row or column for a caret inside a merged cell ([ce0da48](https://github.com/notmaddock/concept/commit/ce0da486b384aa645402f782cfb36e44664183fc))
+
+
+### Performance Improvements
+
+* **assets:** hash byte views without copying their buffer ([b4cd6b3](https://github.com/notmaddock/concept/commit/b4cd6b3922bf5fc4b2225324bb9eae1be55b74a2))
+* **auth:** cache betterAuth instance per env and origin ([55b60ea](https://github.com/notmaddock/concept/commit/55b60ea2bdea6d382739f7a7c84975aca0ab8c9a))
+* codebase-wide security, performance, and simplification improvements ([804d872](https://github.com/notmaddock/concept/commit/804d872879ce2fa80f787f96de2275cf731df4a1))
+* **columns:** track fallback selection on selection changes instead of every update ([ea87af1](https://github.com/notmaddock/concept/commit/ea87af1d6231811ac28d7dfc0686cd7fede091f9))
+* **document-theme:** key theme listeners by document id ([63aa36d](https://github.com/notmaddock/concept/commit/63aa36d2bb55d076ef31aa3929eecb492703a70d))
+* **documents:** size the document state inside the debounced refresh ([d2fcee4](https://github.com/notmaddock/concept/commit/d2fcee42bb65c55ff174be59cb7a6dc80453f047))
+* **documents:** skip action search scoring while the search is closed ([0bd63ad](https://github.com/notmaddock/concept/commit/0bd63ad76d7f277beb9f1cb2a027137fce2ebf97))
+* **export:** serialize HTML export once and simplify filename sanitization ([4fd9327](https://github.com/notmaddock/concept/commit/4fd93272cc970e76a33371020e16c6af18c44fab))
+* **find:** move only the active match range when navigating ([bc5a88e](https://github.com/notmaddock/concept/commit/bc5a88e95a63187ff6ff686000e2be579279c366))
+* **images:** cache prepared image results by content-addressed asset id ([e9c6892](https://github.com/notmaddock/concept/commit/e9c68921b36ec4aadf2485954bc2568bcef26d33))
+* **images:** skip AbortController allocation on preparation cache hit ([9226c83](https://github.com/notmaddock/concept/commit/9226c830a54308b4abf0b61a8fcdc1ee5aa6c464))
+* **import:** hand sanitized Document to convertHtml and parallelize asset description ([26e0c0e](https://github.com/notmaddock/concept/commit/26e0c0e4a26c1bd5a786a664f96d4b33acd569a8))
+* **link-policy:** avoid redundant URL parsing in policy application ([6182667](https://github.com/notmaddock/concept/commit/61826672e0f1797f25dfadebdf7b5386d9c661a5))
+* **navigation-menus:** share the editor connect retry scheduler ([1c7ce74](https://github.com/notmaddock/concept/commit/1c7ce744ba85981158d6adecc88534a273c69beb))
+* **notes:** cache checklist progress percentage per editor state ([b2339e0](https://github.com/notmaddock/concept/commit/b2339e0869b2c4927164f53d1a3ce7699ab047e9))
+* **notes:** cache serialized SVG stroke paths per stroke object ([88b0afc](https://github.com/notmaddock/concept/commit/88b0afc10e232c915739a07065126662f67c6662))
+* **nova:** cap typography style sampling to the selection edges ([f985f38](https://github.com/notmaddock/concept/commit/f985f38dba335b1119afc73524de8ab00fcf6484))
+* **nova:** coalesce draggable block measurement into one animation frame ([d1c8a52](https://github.com/notmaddock/concept/commit/d1c8a520b8f658d5e9136e8cfa91f455c266b713))
+* **nova:** isolate page-break command from table implementation ([9b6f6f0](https://github.com/notmaddock/concept/commit/9b6f6f0b0ed5d16d1ee8252ca513731c974cfe84))
+* **outline:** persist heading ids from heading changes only ([bc0064a](https://github.com/notmaddock/concept/commit/bc0064a78abd3edc1b9f8c399b20ad9ed0c43f60))
+* **outline:** skip redundant heading DOM syncs on editor updates ([4901baf](https://github.com/notmaddock/concept/commit/4901baf53d0136556b700329210d7b9cc362a44b))
+* **statistics:** recount document text only while it is displayed ([53af0fc](https://github.com/notmaddock/concept/commit/53af0fc9145f6e05b646e0a5dd939959f29932f1))
+* **sync:** debounce missing-asset checks for read-only documents ([8cae1b3](https://github.com/notmaddock/concept/commit/8cae1b34ba0c66bc4e754f8aec4fa1a6e27a6ebd))
+* **sync:** skip redundant revision hashing when document version is unchanged ([c54048b](https://github.com/notmaddock/concept/commit/c54048b76a442a013865a19cb0b0c69e4f3ac029))
+* **text-statistics:** hoist whitespace regex to module scope ([7d999fe](https://github.com/notmaddock/concept/commit/7d999fe7f82ae30d67f9da4f1c117829116dd7b5))
+* **theme:** stop rewriting unchanged document theme styles ([a272e1b](https://github.com/notmaddock/concept/commit/a272e1becc6879b790348b0564fecd35799909a5))
+* **worker:** precompute CSP header string at module load ([337111e](https://github.com/notmaddock/concept/commit/337111e21d8834fa254de5bda9ac79756297b33d))
+* **working:** bound concurrent asset reads in captureSnapshot ([b383401](https://github.com/notmaddock/concept/commit/b38340174caeddc50c9bac3e5c47da0d3413a340))
+
 ## [0.4.1](https://github.com/notmaddock/concept/compare/v0.4.0...v0.4.1) (2026-12-30)
 
 
