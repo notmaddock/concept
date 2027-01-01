@@ -118,7 +118,7 @@ async function readZipPackage(
   let assets: PackageAsset[] = []
   const missing = new Set<AssetId>()
   try {
-    const result = await readAssetInventory(bytes, entries, manifest, signal)
+    const result = await readAssetInventory(bytes, inventory, manifest, signal)
     assets = result.assets
     for (const id of result.missing) missing.add(id)
     for (const id of collectReferencesFromDoc(doc))

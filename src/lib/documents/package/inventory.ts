@@ -1,6 +1,7 @@
 import { assetId, isAssetId, normalizeAssetMediaType } from '../assets'
 import type { AssetId } from '../assets'
 import type { PackageLimits } from '../limits'
+import { compareIds } from './compare'
 import { IncompleteAssetsError, fail } from './errors'
 import { pathFor } from './manifest'
 import type { Manifest } from './manifest'
@@ -8,9 +9,6 @@ import type { PackageAsset } from './types'
 import { isValidLength } from './validation'
 import { expandEntry } from './zip-reader'
 import type { ZipEntry } from './zip-reader'
-
-export const compareIds = (a: AssetId, b: AssetId) =>
-  a < b ? -1 : a > b ? 1 : 0
 
 export function sortedPackageAssets(assets: PackageAsset[]): PackageAsset[] {
   return assets
@@ -20,7 +18,7 @@ export function sortedPackageAssets(assets: PackageAsset[]): PackageAsset[] {
 
 export async function readAssetInventory(
   bytes: Uint8Array,
-  entries: ZipEntry[],
+  inventory: ReadonlyMap<string, ZipEntry>,
   manifest: Manifest,
   signal?: AbortSignal,
 ): Promise<{
@@ -28,13 +26,12 @@ export async function readAssetInventory(
   available: Set<AssetId>
   missing: Set<AssetId>
 }> {
-  const inventory = new Map(entries.map((entry) => [entry.path, entry]))
   const declared = new Set([
     'manifest.json',
     'document.yjs',
     ...manifest.assets.map((asset) => asset.path),
   ])
-  for (const entry of entries)
+  for (const entry of inventory.values())
     if (!declared.has(entry.path)) fail('Undeclared asset payload')
 
   const assets: PackageAsset[] = []

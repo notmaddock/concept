@@ -1,9 +1,8 @@
 import { assetId } from '../assets'
+import { compareIds } from './compare'
 import type { RevisionSnapshot } from './types'
 
 const encoder = new TextEncoder()
-
-const compareIds = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 export async function snapshotRevision(
   snapshot: RevisionSnapshot,
