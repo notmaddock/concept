@@ -145,12 +145,14 @@ const defaultCreateSocket = (url: string): WebSocketLike => {
   return new WebSocket(url) as unknown as WebSocketLike
 }
 
-const socketUrl = (handle: RealtimeHandle, ticket: string) => {
+const socketUrl = (handle: RealtimeHandle) => {
   const secure =
     typeof location !== 'undefined' && location.protocol === 'https:'
   const host = typeof location !== 'undefined' ? location.host : 'localhost'
   const protocol = secure ? 'wss://' : 'ws://'
-  const query = `fileId=${encodeURIComponent(handle.fileId)}&ticket=${encodeURIComponent(ticket)}`
+  // The ticket travels in the opening `hello` message, never in the URL:
+  // query strings can leak into request logs and tracing metadata.
+  const query = `fileId=${encodeURIComponent(handle.fileId)}`
   return `${protocol}${host}${realtimePolicy.socketEndpoint}?${query}`
 }
 
@@ -376,9 +378,9 @@ export class WebSocketRealtimeProvider implements RealtimeProvider {
       collaborators: [],
     })
     try {
-      const ticket = await this.ensureTicket()
+      await this.ensureTicket()
       if (attempt !== this.connectionAttempt) return
-      this.openSocket(socketUrl(this.handle, ticket.ticket))
+      this.openSocket(socketUrl(this.handle))
     } catch (error) {
       if (attempt !== this.connectionAttempt) return
       // A refused ticket will be refused again; stop instead of polling the

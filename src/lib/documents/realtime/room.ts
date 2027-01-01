@@ -145,8 +145,20 @@ export class DocumentRoom {
     })
   }
 
-  /** Verifies the ticket and admits the socket. Returns false when rejected. */
-  async admit(socket: RoomSocket, ticket: string): Promise<boolean> {
+  /**
+   * Verifies the ticket and admits the socket. Returns false when rejected.
+   *
+   * `onRegistered` runs after the client is registered but before the
+   * `admitted` acknowledgement is sent. First-message authentication needs
+   * this ordering: the Durable Object persists the socket attachment inside
+   * the callback, so frames the client sends as soon as it sees `admitted`
+   * already find their session restored.
+   */
+  async admit(
+    socket: RoomSocket,
+    ticket: string,
+    onRegistered?: (client: RoomClientSnapshot) => void,
+  ): Promise<boolean> {
     const payload = await verifyRealtimeTicket(ticket, this.secret, this.now())
     if (
       !payload ||
@@ -172,6 +184,11 @@ export class DocumentRoom {
       capabilities: payload.capabilities,
     }
     this.clients.set(socket.id, client)
+    onRegistered?.({
+      adapterId: socket.id,
+      userId: client.userId,
+      capabilities: client.capabilities,
+    })
     this.safeSend(
       client,
       encodeControlMessage({

@@ -175,6 +175,37 @@ describe('DocumentRoom admission', () => {
     ).resolves.toBe(false)
   })
 
+  it('runs onRegistered after registering but before sending admitted', async () => {
+    const verifier = makeVerifier({ 'user-1': editorCaps })
+    const room = new DocumentRoom({
+      fileId,
+      secret,
+      verifier,
+      now: () => 500_000,
+    })
+    const socket = new FakeSocket('s1')
+    let sentAtCallback = -1
+    const admitted = await room.admit(
+      socket,
+      await ticketFor('user-1', editorCaps),
+      (client) => {
+        // The client is already registered, but no acknowledgement has gone
+        // out yet — the DO persists the socket attachment in this window.
+        sentAtCallback = socket.sent.length
+        expect(room.client('s1')).toEqual({
+          userId: client.userId,
+          capabilities: client.capabilities,
+        })
+      },
+    )
+    expect(admitted).toBe(true)
+    expect(sentAtCallback).toBe(0)
+    expect(socket.lastControl()).toEqual({
+      type: 'admitted',
+      capabilities: editorCaps,
+    })
+  })
+
   it('never calls Drive per connection', async () => {
     const verifier = makeVerifier({ 'user-1': editorCaps })
     const room = new DocumentRoom({

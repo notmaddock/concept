@@ -128,6 +128,38 @@ const tracked = (provider: WebSocketRealtimeProvider) => {
 }
 
 describe('WebSocketRealtimeProvider', () => {
+  it('keeps the ticket out of the URL and sends it only in the opening hello', async () => {
+    const { provider, sockets, urls } = setup()
+    tracked(provider)
+    provider.connect()
+    await flush()
+    expect(urls[0]).toContain(`fileId=${handle.fileId}`)
+    expect(urls[0]).not.toContain('ticket')
+    const socket = sockets[0]
+    socket.open()
+    expect(socket.sent).toEqual([
+      JSON.stringify({ type: 'hello', protocol: 1, ticket: 'ticket-1' }),
+    ])
+  })
+
+  it('sends no sync or awareness frames before admission', async () => {
+    vi.useFakeTimers()
+    const { provider, sockets } = setup()
+    tracked(provider)
+    const doc = new Doc()
+    provider.attach(doc)
+    provider.connect()
+    await flush()
+    const socket = sockets[0]
+    socket.open()
+    doc.getMap('metadata').set('early', 1)
+    await vi.advanceTimersByTimeAsync(realtimePolicy.updateIntervalMs * 4)
+    // Only the hello has gone out; nothing else may precede admission.
+    expect(socket.sent).toEqual([
+      JSON.stringify({ type: 'hello', protocol: 1, ticket: 'ticket-1' }),
+    ])
+  })
+
   it('sends hello on open, sync step1 + awareness on admitted, and applies incoming updates', async () => {
     const { provider, sockets } = setup()
     tracked(provider)
@@ -258,7 +290,7 @@ describe('WebSocketRealtimeProvider', () => {
     expect(sockets).toHaveLength(2)
     expect(fetchTicket).toHaveBeenCalledTimes(1)
     expect(urls[1]).toContain(`fileId=${handle.fileId}`)
-    expect(urls[1]).toContain('ticket=ticket-1')
+    expect(urls[1]).not.toContain('ticket=')
     sockets[1].open()
     admit(sockets[1])
     expect(provider.getState().status).toBe('connected')
