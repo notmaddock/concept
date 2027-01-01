@@ -227,10 +227,20 @@ describe('DocumentRoom admission', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
     const verifier: DriveVerifier & { calls: unknown[] } = {
       calls: [],
       async verify() {
         verifier.calls.push(1)
+        // Signal from inside the gated check: the assertions below must run
+        // once verification is genuinely in flight, not merely after a few
+        // microtasks — otherwise they would also pass against an
+        // implementation that registers and acknowledges the client before
+        // checking Drive.
+        markStarted()
         await gate
         return editorCaps
       },
@@ -246,7 +256,8 @@ describe('DocumentRoom admission', () => {
     // Start admission; the Drive check is gated so we can inspect the room
     // while it is pending.
     const admission = room.admit(socket, await ticketFor('user-1', editorCaps))
-    await settle()
+    // Wait for the Drive check itself to start before asserting room state.
+    await started
 
     // While the check is in flight the client is not yet in the room and no
     // acknowledgement has been sent.
@@ -282,9 +293,7 @@ describe('DocumentRoom admission', () => {
     const controls = socket.sent.filter(
       (data): data is string => typeof data === 'string',
     )
-    expect(
-      controls.some((data) => data.includes('"admitted"')),
-    ).toBe(false)
+    expect(controls.some((data) => data.includes('"admitted"'))).toBe(false)
   })
 
   it('admits with Drive-revalidated capabilities rather than ticket capabilities', async () => {
@@ -327,9 +336,13 @@ describe('DocumentRoom admission', () => {
     })
     const socket = new FakeSocket('s1')
     let persistedCaps: DocumentCapabilities | undefined
-    await room.admit(socket, await ticketFor('user-1', editorCaps), (client) => {
-      persistedCaps = client.capabilities
-    })
+    await room.admit(
+      socket,
+      await ticketFor('user-1', editorCaps),
+      (client) => {
+        persistedCaps = client.capabilities
+      },
+    )
     const admitted = socket.lastControl()
     expect(admitted?.type).toBe('admitted')
     if (admitted?.type === 'admitted')

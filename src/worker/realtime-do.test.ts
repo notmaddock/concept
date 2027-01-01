@@ -15,8 +15,16 @@ import { handleGet } from '#/routes/api/realtime/$'
 // configurable per test so a revalidation pass can downgrade or revoke a user.
 const { verifyState, verifyCalls } = vi.hoisted(() => {
   type Verdict = { view: boolean; edit: boolean; comment: boolean }
-  const state: { result: Verdict | undefined } = {
+  const state: {
+    result: Verdict | undefined
+    /** When set, verify() waits on this promise before resolving. */
+    gate: Promise<void> | null
+    /** Called synchronously when verify() is entered. */
+    onStart: (() => void) | null
+  } = {
     result: { view: true, edit: true, comment: false },
+    gate: null,
+    onStart: null,
   }
   const calls: Array<{ fileId: string; userId: string }> = []
   return { verifyState: state, verifyCalls: calls }
@@ -26,6 +34,8 @@ vi.mock('#/lib/documents/realtime/drive.server', () => ({
   createDriveVerifier: () => ({
     verify: async (fileId: string, userId: string) => {
       verifyCalls.push({ fileId, userId })
+      verifyState.onStart?.()
+      if (verifyState.gate) await verifyState.gate
       return verifyState.result
     },
   }),
@@ -341,6 +351,8 @@ describe('DocumentRealtimeDO first-message authentication', () => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
     verifyCalls.length = 0
+    verifyState.gate = null
+    verifyState.onStart = null
   })
 
   it('accepts a ticket-free upgrade as pending and arms the auth deadline', async () => {
@@ -485,6 +497,99 @@ describe('DocumentRealtimeDO first-message authentication', () => {
     )
   })
 
+  it('does not rearm an expired hello deadline while Drive verification is in flight', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+
+    // Gate the Drive check so verification outlasts the hello deadline.
+    let release!: () => void
+    verifyState.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    verifyState.onStart = markStarted
+
+    const hello = doInstance.webSocketMessage(
+      socket as never,
+      helloMessage(await ticketFor('u1', editorCaps)),
+    )
+    // Wait until the verifier itself has been entered, so the socket is
+    // genuinely mid-verification rather than a few microtasks in.
+    await started
+    expect(socket.deserializeAttachment()).toMatchObject({
+      state: 'authenticating',
+    })
+
+    // The check is still running once the hello deadline passes.
+    vi.setSystemTime(Date.now() + realtimePolicy.authTimeoutMs + 1)
+
+    // A second pending connection forces an alarm recomputation. The
+    // authenticating socket's expired deadline must not be scheduled: an
+    // alarm armed in the past fires immediately and re-arms itself in a
+    // tight wake-up loop.
+    await doInstance.fetch(upgradeRequest())
+    const pendingDeadline = Date.now() + realtimePolicy.authTimeoutMs
+    expect(harness.alarmAt()).toBe(pendingDeadline)
+
+    // Running the alarm recomputes the schedule again; it must stay in the
+    // future, at the pending socket's deadline.
+    await harness.runAlarm(doInstance)
+    expect(harness.alarmAt()).toBe(pendingDeadline)
+    expect(harness.alarmAt()!).toBeGreaterThan(Date.now())
+
+    // The in-flight verification still completes and admits the socket.
+    release()
+    await hello
+    expect(socket.deserializeAttachment()).toMatchObject({ userId: 'u1' })
+  })
+
+  it('does not restore a socket that disconnected during Drive verification', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+
+    let release!: () => void
+    verifyState.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    verifyState.onStart = markStarted
+
+    const hello = doInstance.webSocketMessage(
+      socket as never,
+      helloMessage(await ticketFor('u1', editorCaps)),
+    )
+    await started
+    expect(socket.deserializeAttachment()).toMatchObject({
+      state: 'authenticating',
+    })
+
+    // The client disconnects while the Drive check is in flight: the runtime
+    // closes the socket and fires webSocketClose, and the DO clears the
+    // attachment and deletes the alarm.
+    socket.close(1001, 'going away')
+    await doInstance.webSocketClose(socket as never)
+    expect(socket.deserializeAttachment()).toBeNull()
+    expect(harness.alarmAt()).toBeNull()
+
+    // Verification completes afterwards. The dead socket must stay cleared:
+    // no attachment restore, no re-armed alarm, no recorded activity.
+    release()
+    await hello
+    expect(socket.deserializeAttachment()).toBeNull()
+    expect(harness.alarmAt()).toBeNull()
+    expect(harness.values.get('lastActiveAt')).toBeUndefined()
+  })
+
   it('still admits a legacy query-ticket upgrade without waiting for a hello', async () => {
     const harness = createState()
     const doInstance = createDo(harness)
@@ -515,6 +620,39 @@ describe('DocumentRealtimeDO first-message authentication', () => {
     await doInstance.webSocketMessage(socket as never, oversized)
     expect(socket.closed?.code).toBe(4401)
     expect(socket.deserializeAttachment()).toBeNull()
+  })
+
+  it('measures the first-message limit in UTF-8 bytes, not UTF-16 code units', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    // '€' is one UTF-16 code unit but three UTF-8 bytes, so this frame sits
+    // under the cap in code units yet over it in bytes.
+    const multibyte = '\u20ac'.repeat(6_000)
+    expect(multibyte.length).toBeLessThanOrEqual(
+      realtimePolicy.maxFirstMessageBytes,
+    )
+    expect(new TextEncoder().encode(multibyte).byteLength).toBeGreaterThan(
+      realtimePolicy.maxFirstMessageBytes,
+    )
+    await doInstance.webSocketMessage(socket as never, multibyte)
+    expect(socket.closed).toEqual({
+      code: 4401,
+      reason: 'first message too large',
+    })
+    expect(socket.deserializeAttachment()).toBeNull()
+  })
+
+  it('accepts a first message at exactly the UTF-8 byte cap', async () => {
+    const harness = createState()
+    const doInstance = createDo(harness)
+    await doInstance.fetch(upgradeRequest())
+    const [socket] = harness.sockets
+    const atCap = 'a'.repeat(realtimePolicy.maxFirstMessageBytes)
+    await doInstance.webSocketMessage(socket as never, atCap)
+    // Not a hello, so it is closed for that reason — but not for size.
+    expect(socket.closed).toEqual({ code: 4401, reason: 'expected hello' })
   })
 
   it('bounds the number of pending connections', async () => {

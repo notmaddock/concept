@@ -33,6 +33,8 @@ interface PendingAttachment {
 }
 
 const socketTag = 'room'
+/** Measures text frames in UTF-8 bytes, not UTF-16 code units. */
+const textEncoder = new TextEncoder()
 /** Storage key for the last time the room saw a join or a save. */
 const lastActiveKey = 'lastActiveAt'
 /** Storage key for the next scheduled Drive revalidation. */
@@ -289,9 +291,13 @@ export class DocumentRealtimeDO extends DurableObject {
     message: string | ArrayBuffer,
   ): Promise<void> {
     // Bound the first-message size so a malicious client cannot send an
-    // arbitrarily large frame before authentication.
+    // arbitrarily large frame before authentication. Text frames are measured
+    // in UTF-8 bytes rather than UTF-16 code units, so a multibyte hello
+    // cannot slip past the cap.
     const size =
-      typeof message === 'string' ? message.length : message.byteLength
+      typeof message === 'string'
+        ? textEncoder.encode(message).byteLength
+        : message.byteLength
     if (size > realtimePolicy.maxFirstMessageBytes) {
       ws.close(4401, 'first message too large')
       ws.serializeAttachment(null)
@@ -335,8 +341,12 @@ export class DocumentRealtimeDO extends DurableObject {
    * Verifies the hello ticket and admits the socket. The attachment is
    * persisted inside admit's onRegistered callback — before `admitted` goes
    * out — so frames the client sends in response already find their session
-   * restored. A socket that closed during verification is unregistered here
-   * rather than left behind as a ghost participant.
+   * restored. The callback first confirms the socket is still open and still
+   * holds its matching 'authenticating' attachment: a socket that
+   * disconnected during verification must not be resurrected by the
+   * completion, attachment and alarm included. A socket that closed during
+   * verification is unregistered here rather than left behind as a ghost
+   * participant.
    */
   private async authenticate(
     ws: WorkersWebSocket,
@@ -352,6 +362,19 @@ export class DocumentRealtimeDO extends DurableObject {
       },
       ticket,
       (client) => {
+        // webSocketClose may already have cleared the attachment and deleted
+        // the alarm while the Drive check was in flight; writing now would
+        // restore both on a dead socket. Persist only while the socket is
+        // still open and still holds the matching 'authenticating'
+        // attachment.
+        const current = ws.deserializeAttachment()
+        if (
+          ws.readyState !== WebSocket.OPEN ||
+          !isPendingAttachment(current) ||
+          current.state !== 'authenticating' ||
+          current.adapterId !== adapterId
+        )
+          return
         try {
           ws.serializeAttachment({
             adapterId,
@@ -359,8 +382,8 @@ export class DocumentRealtimeDO extends DurableObject {
             capabilities: client.capabilities,
           })
         } catch {
-          // The socket closed during verification; the guard below
-          // unregisters the client.
+          // The socket closed between the check and the write; the guard
+          // below unregisters the client.
         }
       },
     )
@@ -470,9 +493,11 @@ export class DocumentRealtimeDO extends DurableObject {
 
   /**
    * Arms the single storage alarm at the earlier of the next Drive
-   * revalidation and the earliest pending authentication deadline. Both are
-   * recomputed from persisted state, so a stream of pending connections can
-   * neither postpone revalidation nor trigger extra Drive calls.
+   * revalidation and the earliest hello deadline among sockets still waiting
+   * for their first message. Both are recomputed from persisted state, so a
+   * stream of pending connections can neither postpone revalidation nor
+   * trigger extra Drive calls. Sockets mid-verification are excluded: their
+   * hello already arrived, so their deadline must not be scheduled.
    *
    * A room restored from a previous deployment can hold admitted sockets and
    * a valid alarm without the `revalidationAt` key. When that key is missing
@@ -497,7 +522,18 @@ export class DocumentRealtimeDO extends DurableObject {
     let at = revalidationAt ?? Infinity
     for (const ws of sockets) {
       const attachment = ws.deserializeAttachment()
-      if (isPendingAttachment(attachment) && attachment.deadline < at)
+      // Only sockets still waiting for their hello are bound by the auth
+      // deadline. An 'authenticating' socket is inside the Drive check, which
+      // keeps the object resident on its own; scheduling its deadline would
+      // rearm the alarm in the past once verification outlasts it, waking the
+      // object in a tight loop. No separate verification alarm is needed: the
+      // in-flight check cannot hibernate, and a wake-up rebuild fails closed
+      // by closing authenticating sockets.
+      if (
+        isPendingAttachment(attachment) &&
+        attachment.state === 'pending' &&
+        attachment.deadline < at
+      )
         at = attachment.deadline
     }
     if (at === Infinity) await this.ctx.storage.deleteAlarm()

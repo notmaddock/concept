@@ -66,9 +66,12 @@ All values live in `src/lib/documents/realtime/policy.ts`.
 
 ## Minimizing roundtrips
 
-- One Drive call per admission: the ticket endpoint is the only place that calls
-  Drive at join time; the DO verifies tickets locally and never calls Drive per
-  connection. Clients reuse a ticket across reconnects until it expires.
+- One Drive call per admission at most: the ticket endpoint calls Drive once at
+  issuance, and the DO verifies the ticket signature locally, revalidating the
+  user's capabilities with a single `files.get` when the hello arrives — usually
+  served from the verdict cache, so a reconnect within `verdictCacheTtlMs` costs
+  no Drive call. The DO never calls Drive per message. Clients reuse a ticket
+  across reconnects until it expires.
 - Revalidation is batched and staggered: one pass per `revalidationIntervalMs`
   over all connected clients, one `files.get` per user, verdicts cached per
   `(userId, fileId)` for `verdictCacheTtlMs`. Access tokens come from the
@@ -311,9 +314,11 @@ update, awareness). Text frames carry JSON control messages:
 | server → client | `revoked`      | Capabilities changed; the socket may stay open         |
 | server → client | `error`        | Admission or permission failure                        |
 
-Close codes: `4401` means an invalid or expired ticket, `4403` means access was
-revoked. The client retries once on `4401` with a fresh ticket and never
-reconnects on `4403`.
+Close codes: `4401` means the socket was never admitted — an invalid or expired
+ticket, a hello that missed the `authTimeoutMs` deadline, a first frame that was
+not a hello or exceeded `maxFirstMessageBytes`, or an authentication interrupted
+by a hibernation wake-up. `4403` means access was revoked. The client retries
+once on `4401` with a fresh ticket and never reconnects on `4403`.
 
 ### Differences from the plan
 
@@ -327,11 +332,13 @@ reconnects on `4403`.
   outside the active room until the admission-time Drive check settles; the
   effective capabilities are persisted and acknowledged together. A transient
   Drive failure falls back to the ticket's capabilities.
-- **The room is rebuilt on every event.** `DocumentRealtimeDO.roomFromSockets`
-  constructs a fresh `DocumentRoom` from the socket attachments for each frame
-  and each alarm. The Yjs buffer, awareness buffer, and verdict cache therefore
-  never survive a wake-up — stricter than the design's "nothing that must
-  outlive a wake-up" rule.
+- **The room is resident while the object is awake.** `DocumentRealtimeDO`
+  builds the `DocumentRoom` lazily on first use (`getRoom`) and keeps it in
+  memory while sockets are attached, so the Yjs buffer, awareness buffer, and
+  verdict cache survive across events. Hibernation — or the last socket
+  leaving — discards the room; the next event rebuilds it from the socket
+  attachments, and a socket caught mid-authentication is closed rather than
+  resumed.
 - **Frames that arrive before the attachment are buffered.** A client can send
   its opening sync step between `acceptWebSocket` and the attachment write; the
   DO holds those frames and replays them once the attachment lands.
